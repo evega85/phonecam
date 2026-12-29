@@ -14,6 +14,10 @@ public class ServerTest {
             check(Net.isLocal(InetAddress.getByName(ok)), ok + " allowed");
         for (String no : new String[]{"8.8.8.8", "100.70.1.1", "2607:f8b0::1", "172.32.0.1"})
             check(!Net.isLocal(InetAddress.getByName(no)), no + " refused");
+        check(Net.quarter(-1, 90) == 90 && Net.quarter(50, 0) == 0 && Net.quarter(75, 0) == 90 && Net.quarter(330, 0) == 0
+                && Net.quarter(280, 0) == 270 && Net.quarter(350, 270) == 0 && Net.quarter(180, 0) == 180, "tilt to quarter turn");
+        check(Net.upright(90, false, 0) == 90 && Net.upright(90, false, 270) == 0 && Net.upright(90, false, 90) == 180
+                && Net.upright(270, true, 0) == 270 && Net.upright(270, true, 270) == 0 && Net.upright(270, true, 90) == 180, "upright turn");
         check(Net.newCode().matches("[a-z2-9]{8}"), "code format");
 
         List<byte[]> frames = new ArrayList<>();

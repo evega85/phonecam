@@ -4,12 +4,12 @@ straight from the phone to your computer. The whole app is about 70 KB and uses 
 
 - 720p, 1080p or 4K, 30 or 60 frames per second (what the phone's camera allows)
 - Zoom, brightness, light and focus, brightness and colour locks from the computer's browser
-- Front or back camera, turn in 90° steps (also for a phone held upright), mirror
+- Front or back camera, the video turns with the phone (or stays fixed), mirror
 - Keeps running with the screen dark or off
 - Works over Wi-Fi or USB
 
 ## Use it
-1. Open PhoneCam on the phone (Android 11 or newer), press **Start** and hold the phone sideways.
+1. Open PhoneCam on the phone (Android 11 or newer), press the red button. Hold the phone sideways for a wide picture, upright for a tall one.
 2. **OBS:** Sources, +, Media Source, untick "Local File", put the phone's `rtsp://` address in Input, set Network Buffering to 0 MB.
    VLC: Media, Open Network Stream.
 3. **Controls:** open the phone's `http://` address in a browser.

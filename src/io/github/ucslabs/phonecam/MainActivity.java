@@ -12,90 +12,206 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.OrientationEventListener;
+import android.view.ScaleGestureDetector;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
+import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Preview on the left, addresses and buttons on the right. */
+/**
+ * Laid out like a camera app: the screen itself never turns (so the preview is always right), the buttons and the
+ * text turn to face whoever holds the phone.
+ */
 public final class MainActivity extends Activity implements SurfaceHolder.Callback {
+    private static final float[] ZOOMS = {0.5f, 1, 2, 5};
+
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private final List<View> turning = new ArrayList<>();
+    private final TextView[] zooms = new TextView[ZOOMS.length];
     private SurfaceView view;
-    private TextView status, addresses;
-    private Button toggle, code, flip, turn;
-    private View dark;
-    private boolean surfaceReady;
+    private TextView status, card;
+    private FrameLayout cardBox;
+    private View shutter, dark, cover; // cover hides the last picture while the camera is off
+    private ImageButton flip, light, info, moon;
+    private OrientationEventListener tilt;
+    private boolean surfaceReady, cardOpen = true;
     private CamService attached;
+    private int facing; // how far the buttons are turned now
+    private float pinchZoom;
+    private String drawn = ""; // what the buttons show now, so they are only redrawn on a change
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         FrameLayout root = new FrameLayout(this);
-        LinearLayout row = new LinearLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout top = row();
+        light = icon(R.drawable.light, "Light", v -> toggleLight());
+        moon = icon(R.drawable.dark, "Dark screen", v -> setDark(true));
+        info = icon(R.drawable.info, "Addresses", v -> { cardOpen = !cardOpen; refresh(); });
+        spread(top, light, 48);
+        spread(top, moon, 48);
+        spread(top, info, 48);
+        column.addView(top, new LinearLayout.LayoutParams(-1, dp(60)));
+
         FrameLayout stage = new FrameLayout(this) {
-            /** Keeps the preview 16:9. */
+            /** Preview 9:16 as large as fits; the text box square, so it can turn without being cut off. */
             @Override protected void onMeasure(int ws, int hs) {
                 int w = MeasureSpec.getSize(ws), h = MeasureSpec.getSize(hs);
-                int pw = Math.min(w, h * 16 / 9), ph = pw * 9 / 16;
-                view.setLayoutParams(new LayoutParams(pw, ph, Gravity.CENTER));
+                int pw = Math.min(w, h * 9 / 16);
+                size(view, pw, pw * 16 / 9);
+                int side = Math.min(Math.min(w, h) - dp(24), dp(360));
+                size(cardBox, side, side);
                 super.onMeasure(ws, hs);
             }
         };
         view = new SurfaceView(this);
         view.getHolder().setFixedSize(1280, 720);
         view.getHolder().addCallback(this);
-        stage.addView(view);
-        row.addView(stage, new LinearLayout.LayoutParams(0, -1, 1));
-
+        stage.addView(view, new FrameLayout.LayoutParams(1, 1, Gravity.CENTER));
+        cardBox = new FrameLayout(this);
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(16), dp(12), dp(16), dp(12));
-        status = text(16, Color.WHITE);
-        addresses = text(14, 0xffb0bec5);
-        addresses.setTextIsSelectable(true);
-        toggle = button("Start", v -> { if (CamService.running == null) begin(); else stopService(new Intent(this, CamService.class)); });
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(0xff00796b);
-        g.setCornerRadius(dp(4));
-        toggle.setBackground(g);
-        Button darken = button("Dark screen", v -> setDark(true));
-        code = button("New code", v -> { CamService.newCode(this); refresh(); });
+        panel.setPadding(dp(16), dp(14), dp(16), dp(14));
+        panel.setBackground(shape(0xcc101a1d, 8));
+        status = text(17, Color.WHITE);
+        card = text(14, 0xffcfd8dc);
+        card.setPadding(0, dp(8), 0, 0);
+        card.setTextIsSelectable(true);
+        TextView code = text(14, 0xff4db6ac);
+        code.setText("New code");
+        code.setPadding(0, dp(14), 0, dp(4));
+        code.setOnClickListener(v -> newCode());
         panel.addView(status);
-        panel.addView(toggle, wide());
-        panel.addView(addresses, wide());
-        flip = button("Front / back", v -> change("switch", 1));
-        turn = button("Turn 90°", v -> {
-            CamService s = CamService.running;
-            if (s != null) change("turn", (s.engine().turn() + 90) % 360);
-        });
-        panel.addView(pair(flip, turn), wide());
-        panel.addView(pair(darken, code), wide());
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(panel);
-        row.addView(scroll, new LinearLayout.LayoutParams(dp(290), -1));
-        root.addView(row, new FrameLayout.LayoutParams(-1, -1));
+        panel.addView(card);
+        panel.addView(code);
+        cardBox.addView(panel, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        cover = new View(this);
+        cover.setBackgroundColor(Color.BLACK);
+        stage.addView(cover, new FrameLayout.LayoutParams(-1, -1));
+        stage.addView(cardBox, new FrameLayout.LayoutParams(1, 1, Gravity.CENTER));
+        turning.add(cardBox);
+        column.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        LinearLayout lenses = row();
+        for (int i = 0; i < ZOOMS.length; i++) {
+            final float z = ZOOMS[i];
+            TextView t = text(13, Color.WHITE);
+            t.setGravity(Gravity.CENTER);
+            t.setText(z < 1 ? ".5" : String.valueOf((int) z));
+            t.setContentDescription("Zoom " + z);
+            t.setOnClickListener(v -> change("zoom", z));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(40), dp(40));
+            p.setMargins(dp(6), 0, dp(6), 0);
+            lenses.addView(t, p);
+            zooms[i] = t;
+            turning.add(t);
+        }
+        column.addView(lenses, new LinearLayout.LayoutParams(-1, dp(56)));
+
+        LinearLayout bottom = row();
+        shutter = new View(this);
+        shutter.setOnClickListener(v -> { if (CamService.running == null) begin(); else stopService(new Intent(this, CamService.class)); });
+        flip = icon(R.drawable.flip, "Front or back camera", v -> change("switch", 1));
+        spread(bottom, new View(this), 56);
+        spread(bottom, shutter, 76);
+        spread(bottom, flip, 56);
+        column.addView(bottom, new LinearLayout.LayoutParams(-1, dp(104)));
+        root.addView(column, new FrameLayout.LayoutParams(-1, -1));
 
         dark = new View(this);
         dark.setBackgroundColor(Color.BLACK);
         dark.setVisibility(View.GONE);
-        dark.setContentDescription("Dark screen. Tap to go back.");
+        dark.setContentDescription("Dark screen is on. Tap to go back.");
         dark.setOnClickListener(v -> setDark(false));
         root.addView(dark, new FrameLayout.LayoutParams(-1, -1));
-        row.setOnApplyWindowInsetsListener((v, in) -> {
+
+        ScaleGestureDetector pinch = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override public boolean onScaleBegin(ScaleGestureDetector d) {
+                CamService s = CamService.running;
+                if (s == null) return false;
+                pinchZoom = s.engine().zoom();
+                return true;
+            }
+            @Override public boolean onScale(ScaleGestureDetector d) {
+                pinchZoom = Math.max(0.5f, Math.min(10, pinchZoom * d.getScaleFactor()));
+                change("zoom", pinchZoom);
+                return true;
+            }
+        });
+        stage.setOnTouchListener((v, e) -> {
+            pinch.onTouchEvent(e);
+            return true;
+        });
+        tilt = new OrientationEventListener(this) {
+            @Override public void onOrientationChanged(int degrees) {
+                int d = Net.quarter(degrees, facing);
+                if (d != facing) { facing = d; turnButtons(d); }
+            }
+        };
+        root.setOnApplyWindowInsetsListener((v, in) -> {
             Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            v.setPadding(i.left, i.top, i.right, i.bottom);
+            column.setPadding(i.left, i.top, i.right, i.bottom);
             return in;
         });
         setContentView(root);
+    }
+
+    /** The phone was turned clockwise by d, so the buttons turn back by d, the short way round. */
+    private void turnButtons(int d) {
+        for (View v : turning) {
+            float delta = ((-d - v.getRotation()) % 360 + 540) % 360 - 180;
+            v.animate().rotation(v.getRotation() + delta).setDuration(250);
+        }
+    }
+
+    /** For use while measuring: setLayoutParams would ask for another layout, for ever. */
+    private static void size(View v, int width, int height) {
+        v.getLayoutParams().width = width;
+        v.getLayoutParams().height = height;
+    }
+
+    private LinearLayout row() {
+        LinearLayout l = new LinearLayout(this);
+        l.setGravity(Gravity.CENTER);
+        return l;
+    }
+
+    /** Puts v in the middle of an equal share of the row. */
+    private void spread(LinearLayout row, View v, int size) {
+        FrameLayout f = new FrameLayout(this);
+        f.addView(v, new FrameLayout.LayoutParams(dp(size), dp(size), Gravity.CENTER));
+        row.addView(f, new LinearLayout.LayoutParams(0, -1, 1));
+    }
+
+    private ImageButton icon(int picture, String label, View.OnClickListener l) {
+        ImageButton b = new ImageButton(this);
+        b.setImageResource(picture);
+        b.setContentDescription(label);
+        b.setBackground(shape(0x33ffffff, 28));
+        b.setOnClickListener(l);
+        turning.add(b);
+        return b;
+    }
+
+    private GradientDrawable shape(int color, int radius) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radius));
+        return g;
     }
 
     private TextView text(int sp, int color) {
@@ -105,33 +221,27 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         return t;
     }
 
-    private Button button(String label, View.OnClickListener l) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setOnClickListener(l);
-        return b;
-    }
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
-    private LinearLayout pair(Button a, Button b) {
-        LinearLayout l = new LinearLayout(this);
-        l.addView(a, new LinearLayout.LayoutParams(0, -2, 1));
-        l.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
-        return l;
-    }
-
-    private void change(String key, int value) {
+    private void change(String key, float value) {
         CamService s = CamService.running;
         if (s != null) s.engine().set(key, String.valueOf(value));
+        ui.postDelayed(this::refresh, 100);
     }
 
-    private LinearLayout.LayoutParams wide() {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-        p.topMargin = dp(8);
-        return p;
+    private void toggleLight() {
+        CamService s = CamService.running;
+        if (s != null) change("torch", s.engine().torch() ? 0 : 1);
     }
 
-    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+    private void newCode() {
+        if (CamService.running != null) {
+            android.widget.Toast.makeText(this, "Stop the camera first", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        CamService.newCode(this);
+        refresh();
+    }
 
     private void begin() {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
@@ -172,30 +282,69 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
         if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        toggle.setText(on ? "Stop" : "Start");
-        code.setEnabled(!on);
-        flip.setEnabled(on);
-        turn.setEnabled(on);
+        cover.setVisibility(on ? View.GONE : View.VISIBLE);
+
         String line = CamService.startError != null ? CamService.startError : "Camera is off";
+        boolean trouble = !on, torch = false, hasTorch = false;
+        float zoom = 1, zoomMin = 1, zoomMax = 1;
         if (on) {
             try {
                 JSONObject o = new JSONObject(s.state());
                 int n = o.getInt("viewers");
-                line = !o.isNull("error") ? o.getString("error")
+                trouble = !o.isNull("error");
+                line = trouble ? o.getString("error")
                         : (n == 0 ? "On, nobody watching" : n == 1 ? "On, 1 viewer" : "On, " + n + " viewers")
-                        + "\n" + o.getInt("height") + "p, " + o.getInt("measuredFps") + " fps, " + o.getDouble("temperature") + " °C"
-                        + (o.getInt("turn") == 0 ? "" : "\nVideo turned " + o.getInt("turn") + "°")
-                        + (o.getBoolean("mirror") ? "\nVideo mirrored" : "");
+                        + "\n" + o.getInt("height") + "p, " + o.getInt("measuredFps") + " fps, " + o.getDouble("temperature") + " °C";
+                torch = o.getBoolean("torch");
+                hasTorch = o.getBoolean("hasTorch");
+                zoom = (float) o.getDouble("zoom");
+                zoomMin = (float) o.getDouble("zoomMin");
+                zoomMax = (float) o.getDouble("zoomMax");
             } catch (JSONException e) { line = "On"; }
         }
+        String look = on + " " + torch + hasTorch + zoom + " " + zoomMin + " " + zoomMax;
+        if (!look.equals(drawn)) {
+            drawn = look;
+            drawButtons(on, torch, hasTorch, zoom, zoomMin, zoomMax);
+        }
+        cardBox.setVisibility(cardOpen || trouble ? View.VISIBLE : View.GONE);
         set(status, line);
         String c = CamService.code(this);
         List<String> ips = Net.addresses();
-        String ip = ips.isEmpty() ? null : ips.get(0);
-        set(addresses, (ip == null ? "No Wi-Fi. USB still works.\nCode: " + c
-                : "Video (OBS, VLC):\nrtsp://" + ip + ":" + CamService.VIDEO_PORT + "/" + c
-                + "\n\nControls (browser):\nhttp://" + ip + ":" + CamService.CONTROL_PORT + "/" + c + "/")
-                + (on ? "" : "\n\nHold the phone sideways, as this text reads."));
+        set(card, ips.isEmpty() ? "No Wi-Fi. USB still works.\nCode: " + c
+                : "Video (OBS, VLC)\nrtsp://" + ips.get(0) + ":" + CamService.VIDEO_PORT + "/" + c
+                + "\n\nControls (browser)\nhttp://" + ips.get(0) + ":" + CamService.CONTROL_PORT + "/" + c + "/");
+    }
+
+    private void drawButtons(boolean on, boolean torch, boolean hasTorch, float zoom, float zoomMin, float zoomMax) {
+        // like a record button: a red disc to start, a red square to stop
+        GradientDrawable ring = shape(0, 38), core = shape(0xffe53935, on ? 6 : 32);
+        ring.setStroke(dp(4), Color.WHITE);
+        android.graphics.drawable.LayerDrawable button = new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[]{ring, core});
+        button.setLayerInset(1, dp(on ? 23 : 8), dp(on ? 23 : 8), dp(on ? 23 : 8), dp(on ? 23 : 8));
+        shutter.setBackground(button);
+        shutter.setContentDescription(on ? "Stop" : "Start");
+
+        flip.setAlpha(on ? 1 : .4f);
+        moon.setAlpha(on ? 1 : .4f);
+        light.setAlpha(on && hasTorch ? 1 : .4f);
+        light.setBackground(shape(torch ? 0xff00897b : 0x33ffffff, 28));
+        int now = 0;
+        for (int i = 0; i < ZOOMS.length; i++) if (zoom >= ZOOMS[i] - .06f) now = i;
+        for (int i = 0; i < ZOOMS.length; i++) {
+            boolean can = on && ZOOMS[i] >= zoomMin - .06f && ZOOMS[i] <= zoomMax;
+            zooms[i].setVisibility(can ? View.VISIBLE : View.INVISIBLE);
+            zooms[i].setBackground(shape(i == now ? 0xff00897b : 0x66000000, 20));
+            String label = i == now ? shorten(zoom) + "×" : shorten(ZOOMS[i]);
+            set(zooms[i], label);
+        }
+    }
+
+    private static String shorten(float z) {
+        String s = String.valueOf(Math.round(z * 10) / 10f);
+        if (s.endsWith(".0")) s = s.substring(0, s.length() - 2);
+        return s.startsWith("0.") ? s.substring(1) : s;
     }
 
     private static void set(TextView t, String s) { if (!s.contentEquals(t.getText())) t.setText(s); }
@@ -207,9 +356,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
     };
 
-    @Override protected void onStart() { super.onStart(); ui.post(tick); }
+    @Override protected void onStart() { super.onStart(); ui.post(tick); tilt.enable(); }
 
-    @Override protected void onStop() { super.onStop(); ui.removeCallbacks(tick); }
+    @Override protected void onStop() { super.onStop(); ui.removeCallbacks(tick); tilt.disable(); }
 
     @Override public void surfaceCreated(SurfaceHolder h) { }
 

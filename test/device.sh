@@ -5,13 +5,15 @@ cd "$(dirname "$0")/.."; S=${1:?serial from adb devices}; D="adb -s $S"; A=io.gi
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 ui() { $D shell uiautomator dump /sdcard/pc.xml >/dev/null 2>&1; $D shell cat /sdcard/pc.xml >$T/ui.xml; $D shell rm -f /sdcard/pc.xml; }
 tap() { ui; local xy; xy=$(python3 -c 'import re,sys
-m=re.search(r"text=\"%s\"[^>]*?bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\""%sys.argv[1],open(sys.argv[2]).read())
+m=re.search(r"(?:text|content-desc)=\"%s\"[^>]*?bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\""%sys.argv[1],open(sys.argv[2]).read())
 a=list(map(int,m.groups()));print((a[0]+a[2])//2,(a[1]+a[3])//2)' "$1" $T/ui.xml) && $D shell input tap $xy; }
 st() { curl -s -m 4 $H/state | jq -r "$1"; }
 set_() { curl -s -m 4 -X POST "$H/set?key=$1&value=$2" >/dev/null; }
 frames() { timeout 12 ffmpeg -v error -rtsp_transport tcp -i $U -t "$1" -progress - -f null - 2>$T/err.log | grep ^frame= | tail -1 | cut -d= -f2; }
 $D install -r build/phonecam.apk >/dev/null; $D shell pm clear $A >/dev/null
 for p in CAMERA POST_NOTIFICATIONS; do $D shell pm grant $A android.permission.$p 2>/dev/null; done
+# Android's one-time "Viewing full screen" message would cover the app
+[[ $S != emulator-* ]] || $D shell settings put secure immersive_mode_confirmations confirmed
 $D logcat -c; $D shell input keyevent WAKEUP; $D shell am start -W -n $A/.MainActivity >/dev/null; sleep 1; tap Start; sleep 2
 C=$(grep -oE 'rtsp://[^"&]*/[a-z2-9]{8}' $T/ui.xml | head -1); C=${C##*/}
 $D forward tcp:28554 tcp:8554 >/dev/null; $D forward tcp:28555 tcp:8555 >/dev/null
@@ -25,7 +27,7 @@ sleep 1; [ "$(st .viewers)" = 1 ]; ok "viewer counted" $?
 Z=$(st 'if .zoomMax>=2.5 then 2.5 else .zoomMax end'); set_ zoom 2.5; set_ ev 3; set_ aeLock 1; set_ awbLock 1; set_ afLock 1; set_ torch 1; set_ mbps 8; sleep 1
 [ "$(st '[.zoom,.ev,.aeLock,.awbLock,.afLock,.mbps]|tostring')" = "[$Z,3,true,true,true,8]" ]; ok "live settings (zoom $Z)" $?
 set_ zoom 999; sleep .3; [ "$(st '.zoom==.zoomMax')" = true ]; ok "zoom kept in range" $?
-set_ height 720; sleep 2.5; [ "$(st '[.height,.error,.measuredFps>10]|tostring')" = '[720,null,true]' ]; ok "resolution changed while watching" $?
+set_ turn 0; set_ height 720; sleep 2.5; [ "$(st '[.height,.error,.measuredFps>10]|tostring')" = '[720,null,true]' ]; ok "resolution changed while watching" $?
 F=$(st '.cameras[]|select(.name=="Front").id'); [ -z "$F" ] || { set_ camera "$F"; sleep 2.5; [ "$(st '[.camera,.error,.measuredFps>10]|tostring')" = "[\"$F\",null,true]" ]; ok "camera changed while watching" $?; }
 set_ camera "$(st '.cameras[]|select(.name=="Back").id')"; sleep 2.5
 pic() { timeout 10 ffmpeg -y -v error -rtsp_transport tcp -i $U -ss 0.4 -frames:v 1 $T/$1.png; }
@@ -36,9 +38,12 @@ for t in "90 0 transpose=1" "180 0 hflip,vflip" "270 0 transpose=2" "0 1 hflip";
   want=1280,720; [ $(($1 % 180)) = 0 ] || want=720,1280
   [ "$size" = $want ] && python3 -c "import sys;sys.exit(not $a>$base-.04)"; ok "turn $1 mirror $2 ($size, likeness $a, unturned $base)" $?; done
 set_ mirror 0; set_ turn 90; set_ switch 1; sleep 2.5; [ "$(st '.camera as $c|[(.cameras[]|select(.id==$c).name),.turn,.error,.measuredFps>10]|tostring')" = '["Front",270,null,true]' ]; ok "switch to front keeps an upright phone upright" $?
+if [[ $S == emulator-* ]]; then set_ switch 1; set_ turn -1
+for t in "0:9.8:0 90" "9.8:0:0 0" "-9.8:0:0 180"; do set -- $t; $D emu sensor set acceleration $1 >/dev/null; sleep 3
+[ "$(st '[.turn,.error,.measuredFps>10]|tostring')" = "[$2,null,true]" ]; ok "phone turned: video follows (turn $2)" $?; done; $D emu sensor set acceleration 0:9.8:0 >/dev/null; fi
 set_ turn 0; sleep 1.5
 tap "Dark screen"; sleep 1.5; [ "$(st '.measuredFps>10')" = true ]; ok "runs with the dark screen" $?
-$D shell input tap 300 300; sleep 1; $D shell input keyevent HOME; sleep 2; [ "$(st '.measuredFps>10')" = true ]; ok "runs in the background" $?
+$D shell input tap 500 1500; sleep 1; $D shell input keyevent HOME; sleep 2; [ "$(st '.measuredFps>10')" = true ]; ok "runs in the background" $?
 $D shell input keyevent SLEEP; sleep 4; n=$(frames 3); [ "${n:-0}" -ge 60 ]; ok "video with the screen off ($n frames in 3 s)" $?
 $D shell input keyevent WAKEUP; $D shell wm dismiss-keyguard; $D shell am start -W -n $A/.MainActivity >/dev/null; sleep 1.5
 kill -0 $v 2>/dev/null; ok "the first viewer never dropped" $?

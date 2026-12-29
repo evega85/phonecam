@@ -21,6 +21,7 @@ import android.os.HandlerThread;
 import android.util.Log;
 import android.util.Range;
 import android.util.Size;
+import android.view.OrientationEventListener;
 import android.view.Surface;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -41,6 +42,7 @@ final class CameraEngine {
 
     static final String TAG = "PhoneCam";
     private static final Size[] SIZES = {new Size(1280, 720), new Size(1920, 1080), new Size(3840, 2160)};
+    static final int AUTO = -1;
     private static final int[] RATES = {30, 60};
 
     private final CameraManager manager;
@@ -62,6 +64,9 @@ final class CameraEngine {
     private volatile String camera, error;
     private volatile int height, fps, mbps, turn;
     private volatile boolean mirror;
+    private volatile int turnSetting; // 0, 90, 180, 270 or AUTO: turn is what it comes to now
+    private int held = 270, tilt = -1; // quarter turns of the phone: used now, and seen last
+    private final OrientationEventListener tilts;
     private volatile float zoom = 1, zoomMin = 1, zoomMax = 1;
     private volatile int ev, evMin, evMax;
     private volatile boolean aeLock, awbLock, afLock, torch, hasTorch, hasFocus;
@@ -78,15 +83,47 @@ final class CameraEngine {
         height = prefs.getInt("height", 1080);
         fps = prefs.getInt("fps", 30);
         mbps = prefs.getInt("mbps", 12);
-        turn = prefs.getInt("turn", 0);
+        turnSetting = prefs.getInt("turnSetting", AUTO);
         mirror = prefs.getBoolean("mirror", false);
         thread.start();
         h = new Handler(thread.getLooper());
+        tilts = new OrientationEventListener(c) {
+            @Override public void onOrientationChanged(int degrees) { h.post(() -> tilted(degrees)); }
+        };
     }
 
-    void start() { h.post(() -> { running = true; open(); }); }
+    /** The video follows the phone once it has been held the new way for a moment, not at every wobble. */
+    private void tilted(int degrees) {
+        int d = Net.quarter(degrees, tilt < 0 ? held : tilt);
+        if (d == tilt) return;
+        boolean first = tilt < 0;
+        tilt = d;
+        h.removeCallbacks(follow);
+        h.postDelayed(follow, first ? 0 : 500);
+    }
+
+    private final Runnable follow = this::followTilt;
+
+    private void followTilt() {
+        if (tilt < 0 || tilt == held) return;
+        held = tilt;
+        if (turnSetting == AUTO && running && info != null && wantedTurn() != turn) reopen();
+    }
+
+    private int wantedTurn() {
+        if (turnSetting != AUTO) return turnSetting;
+        Integer sensor = info.get(CameraCharacteristics.SENSOR_ORIENTATION), f = info.get(CameraCharacteristics.LENS_FACING);
+        return Net.upright(sensor == null ? 90 : sensor, f != null && f == CameraCharacteristics.LENS_FACING_FRONT, held);
+    }
+
+    void start() {
+        tilts.enable();
+        // the first tilt reading usually arrives in this time, which saves a restart right after the start
+        h.postDelayed(() -> { running = true; open(); }, 250);
+    }
 
     void stop() {
+        tilts.disable();
         h.post(() -> {
             running = false;
             close();
@@ -109,7 +146,9 @@ final class CameraEngine {
         }
     }
 
-    int turn() { return turn; }
+    float zoom() { return zoom; }
+
+    boolean torch() { return torch; }
 
     void keyFrame() {
         h.post(() -> {
@@ -135,8 +174,8 @@ final class CameraEngine {
                 h.post(this::switchCamera);
                 return null;
             case "turn":
-                if (v != 0 && v != 90 && v != 180 && v != 270) return "turn must be 0, 90, 180 or 270";
-                h.post(() -> { turn = (int) v; save(); reopen(); });
+                if (v != AUTO && v != 0 && v != 90 && v != 180 && v != 270) return "turn must be -1 (auto), 0, 90, 180 or 270";
+                h.post(() -> { turnSetting = (int) v; save(); reopen(); });
                 return null;
             case "mirror":
                 h.post(() -> { mirror = v != 0; save(); reopen(); });
@@ -164,7 +203,7 @@ final class CameraEngine {
         JSONObject opt = new JSONObject("{" + options + "}");
         for (String k : new String[]{"cameras", "heights", "rates"}) o.put(k, opt.get(k));
         o.put("camera", camera).put("height", height).put("fps", fps).put("mbps", mbps)
-                .put("turn", turn).put("mirror", mirror)
+                .put("turn", turn).put("turnSetting", turnSetting).put("mirror", mirror)
                 .put("zoom", zoom).put("zoomMin", zoomMin).put("zoomMax", zoomMax)
                 .put("ev", ev).put("evMin", evMin).put("evMax", evMax)
                 .put("aeLock", aeLock).put("awbLock", awbLock).put("afLock", afLock).put("torch", torch)
@@ -175,7 +214,7 @@ final class CameraEngine {
 
     private void save() {
         prefs.edit().putString("camera", camera).putInt("height", height).putInt("fps", fps).putInt("mbps", mbps)
-                .putInt("turn", turn).putBoolean("mirror", mirror).apply();
+                .putInt("turnSetting", turnSetting).putBoolean("mirror", mirror).apply();
     }
 
     private void resetLive() {
@@ -203,7 +242,8 @@ final class CameraEngine {
     private void choose(String id) {
         Integer from = facing(camera), to = facing(id);
         // front and back sensors sit opposite ways, so a phone held upright needs the other quarter turn
-        if (from != null && to != null && !from.equals(to) && turn % 180 != 0) turn = 360 - turn;
+        if (from != null && to != null && !from.equals(to) && turnSetting > 0 && turnSetting % 180 != 0)
+            turnSetting = 360 - turnSetting;
         camera = id;
         resetLive();
         save();
@@ -284,6 +324,7 @@ final class CameraEngine {
             cams.put(new JSONObject().put("id", id).put("name", name));
         }
         info = manager.getCameraCharacteristics(camera);
+        turn = wantedTurn();
         StreamConfigurationMap map = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
         List<Integer> heights = new ArrayList<>();
         for (Size s : map.getOutputSizes(MediaCodec.class))

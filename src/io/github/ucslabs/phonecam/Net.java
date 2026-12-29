@@ -18,6 +18,22 @@ final class Net {
         return a.isLoopbackAddress() || a.isSiteLocalAddress() || a.isLinkLocalAddress();
     }
 
+    /**
+     * The nearest quarter turn for a tilt of 0..359 degrees. Keeps the old one while the phone lies flat (-1) or is
+     * held near a corner, so it does not flicker between two.
+     */
+    static int quarter(int degrees, int old) {
+        if (degrees < 0) return old;
+        int away = Math.abs(degrees - old);
+        if (Math.min(away, 360 - away) < 60) return old;
+        return (degrees + 45) / 90 % 4 * 90;
+    }
+
+    /** How far the picture must turn clockwise to be upright, for a phone turned clockwise by "held". */
+    static int upright(int sensor, boolean front, int held) {
+        return (front ? sensor - held + 360 : sensor + held) % 360;
+    }
+
     static List<String> addresses() {
         List<String> out = new ArrayList<>();
         try {

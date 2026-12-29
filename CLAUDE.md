@@ -5,7 +5,8 @@ Meant to go public: no names, clients, private paths or addresses in code, docs,
   `Net`, `H264` and both servers have no Android classes, so `test/run.sh` can run them on the computer.
 - A changed resolution or camera restarts the encoder but keeps viewers connected (new SPS/PPS travel in the stream).
 - A slow viewer loses pictures up to the next key frame; never let a queue grow, that is delay.
-- The app is locked to landscape: only that way is the camera picture upright without turning it. `Turner` (OpenGL) turns and
+- The screen is locked to portrait like camera apps; buttons turn by themselves. `CameraEngine` follows the tilt (0.5 s wait) and
+  restarts the encoder with the new shape. `Turner` (OpenGL) turns and
   mirrors, and is only in the path when needed. A 0 degree turn must look the same as the direct path.
 - targetSdk 36 on purpose: 37 needs the new local network permission.
 - Emulator: `sdkmanager "emulator" "system-images;android-36;default;x86_64"`, AVD `phonecam` (pixel_8a), run with
