@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Tests the app on a phone or emulator: test/device.sh SERIAL. Restarts PhoneCam there and clears its settings. About 1 minute.
+set -uo pipefail
+cd "$(dirname "$0")/.."; S=${1:?serial from adb devices}; D="adb -s $S"; A=io.github.ucslabs.phonecam; T=build/test; mkdir -p $T; fail=0
+ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+ui() { $D shell uiautomator dump /sdcard/pc.xml >/dev/null 2>&1; $D shell cat /sdcard/pc.xml >$T/ui.xml; $D shell rm -f /sdcard/pc.xml; }
+tap() { ui; local xy; xy=$(python3 -c 'import re,sys
+m=re.search(r"text=\"%s\"[^>]*?bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\""%sys.argv[1],open(sys.argv[2]).read())
+a=list(map(int,m.groups()));print((a[0]+a[2])//2,(a[1]+a[3])//2)' "$1" $T/ui.xml) && $D shell input tap $xy; }
+st() { curl -s -m 4 $H/state | jq -r "$1"; }
+set_() { curl -s -m 4 -X POST "$H/set?key=$1&value=$2" >/dev/null; }
+frames() { timeout 12 ffmpeg -v error -rtsp_transport tcp -i $U -t "$1" -progress - -f null - 2>$T/err.log | grep ^frame= | tail -1 | cut -d= -f2; }
+$D install -r build/phonecam.apk >/dev/null; $D shell pm clear $A >/dev/null
+for p in CAMERA POST_NOTIFICATIONS; do $D shell pm grant $A android.permission.$p 2>/dev/null; done
+$D logcat -c; $D shell input keyevent WAKEUP; $D shell am start -W -n $A/.MainActivity >/dev/null; sleep 1; tap Start; sleep 2
+C=$(grep -oE 'rtsp://[^"&]*/[a-z2-9]{8}' $T/ui.xml | head -1); C=${C##*/}
+$D forward tcp:28554 tcp:8554 >/dev/null; $D forward tcp:28555 tcp:8555 >/dev/null
+U=rtsp://127.0.0.1:28554/$C; H=http://127.0.0.1:28555/$C
+[ "$(st '.camera as $c|.cameras[]|select(.id==$c).name')" = Back ]; ok "starts on the back camera" $?
+curl -s $H/ | grep -q 'PhoneCam controls'; ok "control page served" $?
+n=$(frames 3); [ "${n:-0}" -ge 60 ]; ok "video ($n frames in 3 s)" $?
+# one viewer stays connected through everything below
+timeout 60 ffmpeg -y -v error -rtsp_transport tcp -i $U -vf scale=320:180 -f null - 2>$T/long.log & v=$!
+sleep 1; [ "$(st .viewers)" = 1 ]; ok "viewer counted" $?
+Z=$(st 'if .zoomMax>=2.5 then 2.5 else .zoomMax end'); set_ zoom 2.5; set_ ev 3; set_ aeLock 1; set_ awbLock 1; set_ afLock 1; set_ torch 1; set_ mbps 8; sleep 1
+[ "$(st '[.zoom,.ev,.aeLock,.awbLock,.afLock,.mbps]|tostring')" = "[$Z,3,true,true,true,8]" ]; ok "live settings (zoom $Z)" $?
+set_ zoom 999; sleep .3; [ "$(st '.zoom==.zoomMax')" = true ]; ok "zoom kept in range" $?
+set_ height 720; sleep 2.5; [ "$(st '[.height,.error,.measuredFps>10]|tostring')" = '[720,null,true]' ]; ok "resolution changed while watching" $?
+F=$(st '.cameras[]|select(.name=="Front").id'); [ -z "$F" ] || { set_ camera "$F"; sleep 2.5; [ "$(st '[.camera,.error,.measuredFps>10]|tostring')" = "[\"$F\",null,true]" ]; ok "camera changed while watching" $?; }
+tap "Dark screen"; sleep 1.5; [ "$(st '.measuredFps>10')" = true ]; ok "runs with the dark screen" $?
+$D shell input tap 300 300; sleep 1; $D shell input keyevent HOME; sleep 2; [ "$(st '.measuredFps>10')" = true ]; ok "runs in the background" $?
+$D shell input keyevent SLEEP; sleep 4; n=$(frames 3); [ "${n:-0}" -ge 60 ]; ok "video with the screen off ($n frames in 3 s)" $?
+$D shell input keyevent WAKEUP; $D shell wm dismiss-keyguard; $D shell am start -W -n $A/.MainActivity >/dev/null; sleep 1.5
+kill -0 $v 2>/dev/null; ok "the first viewer never dropped" $?
+[ "$(st '[.height,.measuredFps>10]|tostring')" = '[720,true]' ]; ok "back on screen" $?
+tap Stop; sleep 1.5; ! curl -s -m 2 $H/state >/dev/null; ok "Stop closes everything" $?
+busy=1; for _ in 1 2 3 4 5 6; do $D shell dumpsys media.camera | sed -n '/Active Camera Clients/,/^\]/p' | grep -q "$A" || { busy=0; break; }; sleep .5; done
+ok "camera released" $busy
+tap Start; sleep 2; n=$(frames 2); [ "${n:-0}" -ge 40 ]; ok "starts again ($n frames in 2 s)" $?
+kill $v 2>/dev/null; tap Stop
+! $D logcat -d -s AndroidRuntime:E | grep -A12 "$A"; ok "no crashes" $?
+$D logcat -d -s PhoneCam:* | grep -v '^---' | tail -8
+$D forward --remove tcp:28554; $D forward --remove tcp:28555
+exit $fail

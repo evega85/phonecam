@@ -1,0 +1,31 @@
+# PhoneCam
+Use an Android phone as a camera for OBS, VLC, Zoom, Teams or a browser. Free, no ads, no account, no internet: the video goes
+straight from the phone to your computer. The whole app is about 70 KB and uses no outside libraries.
+
+- 720p, 1080p or 4K, 30 or 60 frames per second (what the phone's camera allows)
+- Zoom, brightness, light and focus, brightness and colour locks from the computer's browser
+- Keeps running with the screen dark or off
+- Works over Wi-Fi or USB
+
+## Use it
+1. Open PhoneCam on the phone (Android 11 or newer), press **Start** and hold the phone sideways.
+2. **OBS:** Sources, +, Media Source, untick "Local File", put the phone's `rtsp://` address in Input, set Network Buffering to 0 MB.
+   VLC: Media, Open Network Stream.
+3. **Controls:** open the phone's `http://` address in a browser.
+
+**Webcam on Linux (Zoom, Teams, browsers):** run `pkexec linux/setup-webcam.sh` once, then `linux/phonecam rtsp://...` and pick
+"Phone Camera" in the app. `linux/phonecam --help` shows USB use.
+
+## Privacy
+- Anyone on your network **who has the code** can see the camera and use the controls. "New code" (while stopped) locks out old ones.
+- The code and the video are not encrypted on the network, so use it on networks you trust, or over USB.
+- Connections from the internet or the mobile network are refused.
+
+## Not there yet
+Sound, upright (portrait) video, automatic finding of the phone.
+
+## Build and test
+`./build.sh` (JDK 17+, Android SDK 36) makes `build/phonecam.apk`. `test/run.sh` tests the servers on the computer;
+`test/device.sh SERIAL` tests the app on a phone or emulator.
+
+License: GPL-3.0

@@ -1,0 +1,13 @@
+# PhoneCam: notes for working on it
+Meant to go public: no names, clients, private paths or addresses in code, docs, pictures or commits. Push or publish only after a yes.
+- Plain Java and SDK tools, no Gradle, no libraries. Keep it that way.
+- `CameraEngine` (camera to H.264, one thread) -> `RtspServer` (video, 8554) and `ControlServer` (web page, 8555), held by `CamService`.
+  `Net`, `H264` and both servers have no Android classes, so `test/run.sh` can run them on the computer.
+- A changed resolution or camera restarts the encoder but keeps viewers connected (new SPS/PPS travel in the stream).
+- A slow viewer loses pictures up to the next key frame; never let a queue grow, that is delay.
+- The app is locked to landscape: only that way is the camera picture upright without turning it.
+- targetSdk 36 on purpose: 37 needs the new local network permission.
+- Emulator: `sdkmanager "emulator" "system-images;android-36;default;x86_64"`, AVD `phonecam` (pixel_8a), run with
+  `-port 5600 -no-window -no-audio -gpu swiftshader_indirect`, then `test/device.sh emulator-5600`. Its back camera has no zoom.
+- `test/device.sh` clears the app's settings on that phone (new code).
+- Before a public release: a real signing key (not the debug key), kept safe; the package name cannot change afterwards.
