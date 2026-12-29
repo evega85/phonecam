@@ -53,12 +53,15 @@ final class CameraEngine {
     private CameraCaptureSession session;
     private MediaCodec codec;
     private Surface encoderSurface, preview;
+    private Turner turner; // null when the picture goes straight to the encoder
+    private long ptsShift = Long.MIN_VALUE;
     private CameraCharacteristics info;
     private boolean running;
     private int generation; // callbacks from an older start are ignored
 
     private volatile String camera, error;
-    private volatile int height, fps, mbps;
+    private volatile int height, fps, mbps, turn;
+    private volatile boolean mirror;
     private volatile float zoom = 1, zoomMin = 1, zoomMax = 1;
     private volatile int ev, evMin, evMax;
     private volatile boolean aeLock, awbLock, afLock, torch, hasTorch, hasFocus;
@@ -75,6 +78,8 @@ final class CameraEngine {
         height = prefs.getInt("height", 1080);
         fps = prefs.getInt("fps", 30);
         mbps = prefs.getInt("mbps", 12);
+        turn = prefs.getInt("turn", 0);
+        mirror = prefs.getBoolean("mirror", false);
         thread.start();
         h = new Handler(thread.getLooper());
     }
@@ -104,6 +109,8 @@ final class CameraEngine {
         }
     }
 
+    int turn() { return turn; }
+
     void keyFrame() {
         h.post(() -> {
             if (codec == null) return;
@@ -122,7 +129,17 @@ final class CameraEngine {
         switch (key) {
             case "camera":
                 if (!cameraExists(value)) return "no such camera";
-                h.post(() -> { camera = value; resetLive(); save(); reopen(); });
+                h.post(() -> choose(value));
+                return null;
+            case "switch":
+                h.post(this::switchCamera);
+                return null;
+            case "turn":
+                if (v != 0 && v != 90 && v != 180 && v != 270) return "turn must be 0, 90, 180 or 270";
+                h.post(() -> { turn = (int) v; save(); reopen(); });
+                return null;
+            case "mirror":
+                h.post(() -> { mirror = v != 0; save(); reopen(); });
                 return null;
             case "height":
                 h.post(() -> { height = (int) v; save(); reopen(); });
@@ -147,6 +164,7 @@ final class CameraEngine {
         JSONObject opt = new JSONObject("{" + options + "}");
         for (String k : new String[]{"cameras", "heights", "rates"}) o.put(k, opt.get(k));
         o.put("camera", camera).put("height", height).put("fps", fps).put("mbps", mbps)
+                .put("turn", turn).put("mirror", mirror)
                 .put("zoom", zoom).put("zoomMin", zoomMin).put("zoomMax", zoomMax)
                 .put("ev", ev).put("evMin", evMin).put("evMax", evMax)
                 .put("aeLock", aeLock).put("awbLock", awbLock).put("afLock", afLock).put("torch", torch)
@@ -156,7 +174,8 @@ final class CameraEngine {
     }
 
     private void save() {
-        prefs.edit().putString("camera", camera).putInt("height", height).putInt("fps", fps).putInt("mbps", mbps).apply();
+        prefs.edit().putString("camera", camera).putInt("height", height).putInt("fps", fps).putInt("mbps", mbps)
+                .putInt("turn", turn).putBoolean("mirror", mirror).apply();
     }
 
     private void resetLive() {
@@ -170,6 +189,38 @@ final class CameraEngine {
             for (String c : manager.getCameraIdList()) if (c.equals(id)) return true;
         } catch (Exception e) { Log.w(TAG, "camera list", e); }
         return false;
+    }
+
+    private Integer facing(String id) {
+        try {
+            return manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
+        } catch (Exception e) {
+            Log.w(TAG, "facing", e);
+            return null;
+        }
+    }
+
+    private void choose(String id) {
+        Integer from = facing(camera), to = facing(id);
+        // front and back sensors sit opposite ways, so a phone held upright needs the other quarter turn
+        if (from != null && to != null && !from.equals(to) && turn % 180 != 0) turn = 360 - turn;
+        camera = id;
+        resetLive();
+        save();
+        reopen();
+    }
+
+    /** Front to back, or back to front. */
+    private void switchCamera() {
+        Integer now = facing(camera);
+        int want = now != null && now == CameraCharacteristics.LENS_FACING_FRONT
+                ? CameraCharacteristics.LENS_FACING_BACK : CameraCharacteristics.LENS_FACING_FRONT;
+        try {
+            for (String id : manager.getCameraIdList()) {
+                Integer f = facing(id);
+                if (f != null && f == want) { choose(id); return; }
+            }
+        } catch (Exception e) { Log.w(TAG, "switch", e); }
     }
 
     private void reopen() {
@@ -219,14 +270,14 @@ final class CameraEngine {
         if (!cameraExists(camera)) {
             camera = ids[0];
             for (String id : ids) {
-                Integer f = manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
+                Integer f = facing(id);
                 if (f != null && f == CameraCharacteristics.LENS_FACING_BACK) { camera = id; break; }
             }
         }
         JSONArray cams = new JSONArray();
         int back = 0, front = 0, ext = 0;
         for (String id : ids) {
-            Integer f = manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
+            Integer f = facing(id);
             String name = f != null && f == CameraCharacteristics.LENS_FACING_FRONT ? "Front" + (front++ > 0 ? " " + front : "")
                     : f != null && f == CameraCharacteristics.LENS_FACING_BACK ? "Back" + (back++ > 0 ? " " + back : "")
                     : "External" + (ext++ > 0 ? " " + ext : "");
@@ -292,11 +343,16 @@ final class CameraEngine {
             configure(format(), gen);
         }
         encoderSurface = codec.createInputSurface();
+        ptsShift = Long.MIN_VALUE;
         codec.start();
+        if (turn != 0 || mirror)
+            turner = new Turner(encoderSurface, size().getWidth(), size().getHeight(), turn, mirror, h);
     }
 
     private MediaFormat format() {
-        MediaFormat f = MediaFormat.createVideoFormat("video/avc", size().getWidth(), size().getHeight());
+        boolean side = turn % 180 != 0;
+        MediaFormat f = MediaFormat.createVideoFormat("video/avc", side ? size().getHeight() : size().getWidth(),
+                side ? size().getWidth() : size().getHeight());
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         f.setInteger(MediaFormat.KEY_BIT_RATE, mbps * 1000000);
         f.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
@@ -319,7 +375,9 @@ final class CameraEngine {
                 if ((b.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) { params(d); return; }
                 if (d.length == 0) return;
                 count();
-                sink.frame(d, b.presentationTimeUs, (b.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0);
+                // cameras use different clocks: line each start up with ours, so time never jumps for a viewer
+                if (ptsShift == Long.MIN_VALUE) ptsShift = System.nanoTime() / 1000 - b.presentationTimeUs;
+                sink.frame(d, b.presentationTimeUs + ptsShift, (b.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0);
             }
             @Override public void onError(MediaCodec c, MediaCodec.CodecException e) {
                 retry("Video encoder error. Trying again.", gen);
@@ -366,7 +424,7 @@ final class CameraEngine {
     private void newSession() {
         final int gen = generation;
         List<OutputConfiguration> out = new ArrayList<>();
-        out.add(new OutputConfiguration(encoderSurface));
+        out.add(new OutputConfiguration(videoTarget()));
         final Surface shown = preview != null && preview.isValid() ? preview : null;
         if (shown != null) out.add(new OutputConfiguration(shown));
         session = null; // creating a new one closes the old one
@@ -389,9 +447,11 @@ final class CameraEngine {
         }
     }
 
+    private Surface videoTarget() { return turner != null ? turner.input() : encoderSurface; }
+
     private Builder request() throws Exception {
         Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
-        b.addTarget(encoderSurface);
+        b.addTarget(videoTarget());
         if (preview != null && preview.isValid()) b.addTarget(preview);
         Range<Integer> r = rateRange(fps);
         if (r != null) b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, r);
@@ -432,6 +492,7 @@ final class CameraEngine {
         generation++;
         session = null;
         if (device != null) { device.close(); device = null; }
+        if (turner != null) { turner.release(); turner = null; }
         if (codec != null) {
             try { codec.stop(); } catch (IllegalStateException e) { Log.w(TAG, "encoder stop", e); }
             codec.release();

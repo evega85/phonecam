@@ -32,7 +32,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private final Handler ui = new Handler(Looper.getMainLooper());
     private SurfaceView view;
     private TextView status, addresses;
-    private Button toggle, code;
+    private Button toggle, code, flip, turn;
     private View dark;
     private boolean surfaceReady;
     private CamService attached;
@@ -72,8 +72,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         panel.addView(status);
         panel.addView(toggle, wide());
         panel.addView(addresses, wide());
-        panel.addView(darken, wide());
-        panel.addView(code, wide());
+        flip = button("Front / back", v -> change("switch", 1));
+        turn = button("Turn 90°", v -> {
+            CamService s = CamService.running;
+            if (s != null) change("turn", (s.engine().turn() + 90) % 360);
+        });
+        panel.addView(pair(flip, turn), wide());
+        panel.addView(pair(darken, code), wide());
         ScrollView scroll = new ScrollView(this);
         scroll.addView(panel);
         row.addView(scroll, new LinearLayout.LayoutParams(dp(290), -1));
@@ -106,6 +111,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         b.setAllCaps(false);
         b.setOnClickListener(l);
         return b;
+    }
+
+    private LinearLayout pair(Button a, Button b) {
+        LinearLayout l = new LinearLayout(this);
+        l.addView(a, new LinearLayout.LayoutParams(0, -2, 1));
+        l.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+        return l;
+    }
+
+    private void change(String key, int value) {
+        CamService s = CamService.running;
+        if (s != null) s.engine().set(key, String.valueOf(value));
     }
 
     private LinearLayout.LayoutParams wide() {
@@ -157,6 +174,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         toggle.setText(on ? "Stop" : "Start");
         code.setEnabled(!on);
+        flip.setEnabled(on);
+        turn.setEnabled(on);
         String line = CamService.startError != null ? CamService.startError : "Camera is off";
         if (on) {
             try {
@@ -164,7 +183,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 int n = o.getInt("viewers");
                 line = !o.isNull("error") ? o.getString("error")
                         : (n == 0 ? "On, nobody watching" : n == 1 ? "On, 1 viewer" : "On, " + n + " viewers")
-                        + "\n" + o.getInt("height") + "p, " + o.getInt("measuredFps") + " fps, " + o.getDouble("temperature") + " °C";
+                        + "\n" + o.getInt("height") + "p, " + o.getInt("measuredFps") + " fps, " + o.getDouble("temperature") + " °C"
+                        + (o.getInt("turn") == 0 ? "" : "\nVideo turned " + o.getInt("turn") + "°")
+                        + (o.getBoolean("mirror") ? "\nVideo mirrored" : "");
             } catch (JSONException e) { line = "On"; }
         }
         set(status, line);

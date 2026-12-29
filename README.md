@@ -4,6 +4,7 @@ straight from the phone to your computer. The whole app is about 70 KB and uses 
 
 - 720p, 1080p or 4K, 30 or 60 frames per second (what the phone's camera allows)
 - Zoom, brightness, light and focus, brightness and colour locks from the computer's browser
+- Front or back camera, turn in 90° steps (also for a phone held upright), mirror
 - Keeps running with the screen dark or off
 - Works over Wi-Fi or USB
 
@@ -22,7 +23,7 @@ straight from the phone to your computer. The whole app is about 70 KB and uses 
 - Connections from the internet or the mobile network are refused.
 
 ## Not there yet
-Sound, upright (portrait) video, automatic finding of the phone.
+Sound, automatic finding of the phone.
 
 ## Build and test
 `./build.sh` (JDK 17+, Android SDK 36) makes `build/phonecam.apk`. `test/run.sh` tests the servers on the computer;

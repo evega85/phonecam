@@ -27,6 +27,16 @@ Z=$(st 'if .zoomMax>=2.5 then 2.5 else .zoomMax end'); set_ zoom 2.5; set_ ev 3;
 set_ zoom 999; sleep .3; [ "$(st '.zoom==.zoomMax')" = true ]; ok "zoom kept in range" $?
 set_ height 720; sleep 2.5; [ "$(st '[.height,.error,.measuredFps>10]|tostring')" = '[720,null,true]' ]; ok "resolution changed while watching" $?
 F=$(st '.cameras[]|select(.name=="Front").id'); [ -z "$F" ] || { set_ camera "$F"; sleep 2.5; [ "$(st '[.camera,.error,.measuredFps>10]|tostring')" = "[\"$F\",null,true]" ]; ok "camera changed while watching" $?; }
+set_ camera "$(st '.cameras[]|select(.name=="Back").id')"; sleep 2.5
+pic() { timeout 10 ffmpeg -y -v error -rtsp_transport tcp -i $U -ss 0.4 -frames:v 1 $T/$1.png; }
+alike() { ffmpeg -hide_banner -i $T/plain.png -i $T/$1.png -lavfi "[0]$2,scale=320:320[a];[1]scale=320:320[b];[a][b]ssim" -f null - 2>&1 | grep -oE 'All:[0-9.]+' | cut -d: -f2; }
+pic plain; sleep 1; pic later; base=$(alike later null)   # the scene may move by itself (the emulator shows a TV)
+for t in "90 0 transpose=1" "180 0 hflip,vflip" "270 0 transpose=2" "0 1 hflip"; do set -- $t; set_ turn $1; set_ mirror $2; sleep 2.5; pic turned
+  a=$(alike turned "$3"); size=$(ffprobe -v error -show_entries stream=width,height -of csv=p=0 $T/turned.png)
+  want=1280,720; [ $(($1 % 180)) = 0 ] || want=720,1280
+  [ "$size" = $want ] && python3 -c "import sys;sys.exit(not $a>$base-.04)"; ok "turn $1 mirror $2 ($size, likeness $a, unturned $base)" $?; done
+set_ mirror 0; set_ turn 90; set_ switch 1; sleep 2.5; [ "$(st '.camera as $c|[(.cameras[]|select(.id==$c).name),.turn,.error,.measuredFps>10]|tostring')" = '["Front",270,null,true]' ]; ok "switch to front keeps an upright phone upright" $?
+set_ turn 0; sleep 1.5
 tap "Dark screen"; sleep 1.5; [ "$(st '.measuredFps>10')" = true ]; ok "runs with the dark screen" $?
 $D shell input tap 300 300; sleep 1; $D shell input keyevent HOME; sleep 2; [ "$(st '.measuredFps>10')" = true ]; ok "runs in the background" $?
 $D shell input keyevent SLEEP; sleep 4; n=$(frames 3); [ "${n:-0}" -ge 60 ]; ok "video with the screen off ($n frames in 3 s)" $?
