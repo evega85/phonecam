@@ -32,8 +32,8 @@ final class Turner {
     private SurfaceTexture texture;
     private Surface input;
 
-    /** width and height are the camera's; the encoder must be height x width for 90 and 270 degrees. */
-    Turner(Surface encoder, int width, int height, int degrees, boolean mirror, Handler h) {
+    /** width x height is the camera picture, outWidth x outHeight the encoder's: the turned picture is fitted into it, with black bars. */
+    Turner(Surface encoder, int width, int height, int outWidth, int outHeight, int degrees, boolean mirror, Handler h) {
         try {
             display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
             int[] version = new int[2];
@@ -63,7 +63,12 @@ final class Turner {
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
             boolean side = degrees % 180 != 0;
-            GLES20.glViewport(0, 0, side ? height : width, side ? width : height);
+            int w = side ? height : width, h2 = side ? width : height;
+            float fit = Math.min((float) outWidth / w, (float) outHeight / h2);
+            w = Math.round(w * fit);
+            h2 = Math.round(h2 * fit);
+            GLES20.glViewport((outWidth - w) / 2, (outHeight - h2) / 2, w, h2);
+            GLES20.glClearColor(0, 0, 0, 1);
             int error = GLES20.glGetError();
             check(error == GLES20.GL_NO_ERROR, "GL " + error);
 
@@ -105,6 +110,7 @@ final class Turner {
     private void draw() {
         if (texture == null) return; // a late frame after release
         texture.updateTexImage();
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
         EGLExt.eglPresentationTimeANDROID(display, target, texture.getTimestamp());
         EGL14.eglSwapBuffers(display, target);

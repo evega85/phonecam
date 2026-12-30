@@ -104,6 +104,8 @@ public final class CamService extends Service implements CameraEngine.Sink, Cont
                 .addAction(new Notification.Action.Builder(null, "Stop", stop).build()).build();
     }
 
+    @Override public void sizeChanged() { video.disconnectAll(); }
+
     @Override public void parameterSets(byte[] sps, byte[] pps) { video.setParameterSets(sps, pps); }
 
     @Override public void frame(byte[] d, long ptsUs, boolean key) { video.push(d, ptsUs, key); }

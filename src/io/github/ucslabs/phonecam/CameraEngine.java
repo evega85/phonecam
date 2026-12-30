@@ -36,6 +36,8 @@ import org.json.JSONObject;
 @SuppressLint("MissingPermission")
 final class CameraEngine {
     interface Sink {
+        /** The picture has a new size: many players (OBS too) freeze on that, so they must connect again. */
+        void sizeChanged();
         void parameterSets(byte[] sps, byte[] pps);
         void frame(byte[] annexB, long ptsUs, boolean key);
     }
@@ -56,14 +58,15 @@ final class CameraEngine {
     private MediaCodec codec;
     private Surface encoderSurface, preview;
     private Turner turner; // null when the picture goes straight to the encoder
-    private long ptsShift = Long.MIN_VALUE;
+    private long ptsShift = Long.MIN_VALUE, lastPts;
     private CameraCharacteristics info;
     private boolean running;
     private int generation; // callbacks from an older start are ignored
 
     private volatile String camera, error;
     private volatile int height, fps, mbps, turn;
-    private volatile boolean mirror;
+    private volatile boolean mirror, tall;
+    private Size sentSize;
     private volatile int turnSetting; // 0, 90, 180, 270 or AUTO: turn is what it comes to now
     private int held = 270, tilt = -1; // quarter turns of the phone: used now, and seen last
     private final OrientationEventListener tilts;
@@ -85,6 +88,7 @@ final class CameraEngine {
         mbps = prefs.getInt("mbps", 12);
         turnSetting = prefs.getInt("turnSetting", AUTO);
         mirror = prefs.getBoolean("mirror", false);
+        tall = prefs.getBoolean("tall", false);
         thread.start();
         h = new Handler(thread.getLooper());
         tilts = new OrientationEventListener(c) {
@@ -177,6 +181,9 @@ final class CameraEngine {
                 if (v != AUTO && v != 0 && v != 90 && v != 180 && v != 270) return "turn must be -1 (auto), 0, 90, 180 or 270";
                 h.post(() -> { turnSetting = (int) v; save(); reopen(); });
                 return null;
+            case "tall":
+                h.post(() -> { tall = v != 0; save(); reopen(); });
+                return null;
             case "mirror":
                 h.post(() -> { mirror = v != 0; save(); reopen(); });
                 return null;
@@ -203,7 +210,7 @@ final class CameraEngine {
         JSONObject opt = new JSONObject("{" + options + "}");
         for (String k : new String[]{"cameras", "heights", "rates"}) o.put(k, opt.get(k));
         o.put("camera", camera).put("height", height).put("fps", fps).put("mbps", mbps)
-                .put("turn", turn).put("turnSetting", turnSetting).put("mirror", mirror)
+                .put("turn", turn).put("turnSetting", turnSetting).put("mirror", mirror).put("tall", tall)
                 .put("zoom", zoom).put("zoomMin", zoomMin).put("zoomMax", zoomMax)
                 .put("ev", ev).put("evMin", evMin).put("evMax", evMax)
                 .put("aeLock", aeLock).put("awbLock", awbLock).put("afLock", afLock).put("torch", torch)
@@ -214,7 +221,7 @@ final class CameraEngine {
 
     private void save() {
         prefs.edit().putString("camera", camera).putInt("height", height).putInt("fps", fps).putInt("mbps", mbps)
-                .putInt("turnSetting", turnSetting).putBoolean("mirror", mirror).apply();
+                .putInt("turnSetting", turnSetting).putBoolean("mirror", mirror).putBoolean("tall", tall).apply();
     }
 
     private void resetLive() {
@@ -386,14 +393,21 @@ final class CameraEngine {
         encoderSurface = codec.createInputSurface();
         ptsShift = Long.MIN_VALUE;
         codec.start();
-        if (turn != 0 || mirror)
-            turner = new Turner(encoderSurface, size().getWidth(), size().getHeight(), turn, mirror, h);
+        Size out = outSize();
+        if (sentSize != null && !sentSize.equals(out)) sink.sizeChanged();
+        sentSize = out;
+        if (turn != 0 || mirror || tall)
+            turner = new Turner(encoderSurface, size().getWidth(), size().getHeight(), out.getWidth(), out.getHeight(), turn, mirror, h);
+    }
+
+    /** Stays the same however the phone is held. */
+    private Size outSize() {
+        Size s = size();
+        return tall ? new Size(s.getHeight(), s.getWidth()) : s;
     }
 
     private MediaFormat format() {
-        boolean side = turn % 180 != 0;
-        MediaFormat f = MediaFormat.createVideoFormat("video/avc", side ? size().getHeight() : size().getWidth(),
-                side ? size().getWidth() : size().getHeight());
+        MediaFormat f = MediaFormat.createVideoFormat("video/avc", outSize().getWidth(), outSize().getHeight());
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         f.setInteger(MediaFormat.KEY_BIT_RATE, mbps * 1000000);
         f.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
@@ -417,8 +431,10 @@ final class CameraEngine {
                 if (d.length == 0) return;
                 count();
                 // cameras use different clocks: line each start up with ours, so time never jumps for a viewer
-                if (ptsShift == Long.MIN_VALUE) ptsShift = System.nanoTime() / 1000 - b.presentationTimeUs;
-                sink.frame(d, b.presentationTimeUs + ptsShift, (b.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0);
+                if (ptsShift == Long.MIN_VALUE)
+                    ptsShift = Math.max(System.nanoTime() / 1000, lastPts + 1000000 / fps) - b.presentationTimeUs;
+                lastPts = b.presentationTimeUs + ptsShift;
+                sink.frame(d, lastPts, (b.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0);
             }
             @Override public void onError(MediaCodec c, MediaCodec.CodecException e) {
                 retry("Video encoder error. Trying again.", gen);

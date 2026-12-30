@@ -9,7 +9,8 @@ straight from the phone to your computer. The whole app is about 70 KB and uses 
 - Works over Wi-Fi or USB
 
 ## Use it
-1. Open PhoneCam on the phone (Android 11 or newer), press the red button. Hold the phone sideways for a wide picture, upright for a tall one.
+1. Open PhoneCam on the phone (Android 11 or newer), press the red button. The picture turns with the phone. Sideways fills the frame; upright has bars at the sides,
+   unless you choose Shape: Tall on the control page.
 2. **OBS:** Sources, +, Media Source, untick "Local File", put the phone's `rtsp://` address in Input, set Network Buffering to 0 MB.
    VLC: Media, Open Network Stream.
 3. **Controls:** open the phone's `http://` address in a browser.

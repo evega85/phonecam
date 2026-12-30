@@ -53,6 +53,12 @@ final class RtspServer {
     void stop() {
         closed = true;
         quiet(server);
+        disconnectAll();
+    }
+
+    /** Also forgets the old picture description, so whoever comes back waits for the new one. */
+    void disconnectAll() {
+        synchronized (paramLock) { sps = pps = null; }
         for (Client c : clients) c.close();
     }
 

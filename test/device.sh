@@ -21,27 +21,31 @@ U=rtsp://127.0.0.1:28554/$C; H=http://127.0.0.1:28555/$C
 [ "$(st '.camera as $c|.cameras[]|select(.id==$c).name')" = Back ]; ok "starts on the back camera" $?
 curl -s $H/ | grep -q 'PhoneCam controls'; ok "control page served" $?
 n=$(frames 3); [ "${n:-0}" -ge 60 ]; ok "video ($n frames in 3 s)" $?
-# one viewer stays connected through everything below
-timeout 60 ffmpeg -y -v error -rtsp_transport tcp -i $U -vf scale=320:180 -f null - 2>$T/long.log & v=$!
-sleep 1; [ "$(st .viewers)" = 1 ]; ok "viewer counted" $?
+python3 test/continuity.py 127.0.0.1 28554 28555 $C; ok "a viewer's picture keeps moving through switches and turns" $?
 Z=$(st 'if .zoomMax>=2.5 then 2.5 else .zoomMax end'); set_ zoom 2.5; set_ ev 3; set_ aeLock 1; set_ awbLock 1; set_ afLock 1; set_ torch 1; set_ mbps 8; sleep 1
 [ "$(st '[.zoom,.ev,.aeLock,.awbLock,.afLock,.mbps]|tostring')" = "[$Z,3,true,true,true,8]" ]; ok "live settings (zoom $Z)" $?
 set_ zoom 999; sleep .3; [ "$(st '.zoom==.zoomMax')" = true ]; ok "zoom kept in range" $?
-set_ turn 0; set_ height 720; sleep 2.5; [ "$(st '[.height,.error,.measuredFps>10]|tostring')" = '[720,null,true]' ]; ok "resolution changed while watching" $?
+set_ turn 0; set_ height 720; sleep 2.5; [ "$(st '[.height,.error,.measuredFps>10]|tostring')" = '[720,null,true]' ]; ok "resolution changed" $?
 F=$(st '.cameras[]|select(.name=="Front").id'); [ -z "$F" ] || { set_ camera "$F"; sleep 2.5; [ "$(st '[.camera,.error,.measuredFps>10]|tostring')" = "[\"$F\",null,true]" ]; ok "camera changed while watching" $?; }
 set_ camera "$(st '.cameras[]|select(.name=="Back").id')"; sleep 2.5
 pic() { timeout 10 ffmpeg -y -v error -rtsp_transport tcp -i $U -ss 0.4 -frames:v 1 $T/$1.png; }
 alike() { ffmpeg -hide_banner -i $T/plain.png -i $T/$1.png -lavfi "[0]$2,scale=320:320[a];[1]scale=320:320[b];[a][b]ssim" -f null - 2>&1 | grep -oE 'All:[0-9.]+' | cut -d: -f2; }
 pic plain; sleep 1; pic later; base=$(alike later null)   # the scene may move by itself (the emulator shows a TV)
-for t in "90 0 transpose=1" "180 0 hflip,vflip" "270 0 transpose=2" "0 1 hflip"; do set -- $t; set_ turn $1; set_ mirror $2; sleep 2.5; pic turned
+for t in "90 0 transpose=1 1" "270 0 transpose=2 1" "180 0 hflip,vflip 0" "0 1 hflip 0"; do set -- $t; set_ tall $4; set_ turn $1; set_ mirror $2; sleep 2.5; pic turned
   a=$(alike turned "$3"); size=$(ffprobe -v error -show_entries stream=width,height -of csv=p=0 $T/turned.png)
   want=1280,720; [ $(($1 % 180)) = 0 ] || want=720,1280
   [ "$size" = $want ] && python3 -c "import sys;sys.exit(not $a>$base-.04)"; ok "turn $1 mirror $2 ($size, likeness $a, unturned $base)" $?; done
-set_ mirror 0; set_ turn 90; set_ switch 1; sleep 2.5; [ "$(st '.camera as $c|[(.cameras[]|select(.id==$c).name),.turn,.error,.measuredFps>10]|tostring')" = '["Front",270,null,true]' ]; ok "switch to front keeps an upright phone upright" $?
+set_ mirror 0; set_ turn 90; sleep 2.5; pic turned
+a=$(ffmpeg -hide_banner -i $T/plain.png -i $T/turned.png -lavfi "[0]transpose=1,scale=320:320[a];[1]crop=404:720,scale=320:320[b];[a][b]ssim" -f null - 2>&1 | grep -oE 'All:[0-9.]+' | cut -d: -f2)
+[ "$(ffprobe -v error -show_entries stream=width,height -of csv=p=0 $T/turned.png)" = 1280,720 ] && python3 -c "import sys;sys.exit(not $a>$base-.06)"; ok "upright picture inside a wide frame (likeness $a)" $?
+set_ switch 1; sleep 2.5; [ "$(st '.camera as $c|[(.cameras[]|select(.id==$c).name),.turn,.error,.measuredFps>10]|tostring')" = '["Front",270,null,true]' ]; ok "switch to front keeps an upright phone upright" $?
 if [[ $S == emulator-* ]]; then set_ switch 1; set_ turn -1
 for t in "0:9.8:0 90" "9.8:0:0 0" "-9.8:0:0 180"; do set -- $t; $D emu sensor set acceleration $1 >/dev/null; sleep 3
 [ "$(st '[.turn,.error,.measuredFps>10]|tostring')" = "[$2,null,true]" ]; ok "phone turned: video follows (turn $2)" $?; done; $D emu sensor set acceleration 0:9.8:0 >/dev/null; fi
 set_ turn 0; sleep 1.5
+# one viewer stays connected through everything below
+timeout 60 ffmpeg -y -v error -rtsp_transport tcp -i $U -vf scale=320:180 -f null - 2>$T/long.log & v=$!
+sleep 1; [ "$(st .viewers)" = 1 ]; ok "viewer counted" $?
 tap "Dark screen"; sleep 1.5; [ "$(st '.measuredFps>10')" = true ]; ok "runs with the dark screen" $?
 $D shell input tap 500 1500; sleep 1; $D shell input keyevent HOME; sleep 2; [ "$(st '.measuredFps>10')" = true ]; ok "runs in the background" $?
 $D shell input keyevent SLEEP; sleep 4; n=$(frames 3); [ "${n:-0}" -ge 60 ]; ok "video with the screen off ($n frames in 3 s)" $?
