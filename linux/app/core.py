@@ -109,7 +109,7 @@ def targets():
     out = broadcasts()
     try:
         near = json.loads(subprocess.run(["ip", "-j", "-4", "neigh"], capture_output=True, timeout=3).stdout)
-        out += [i["dst"] for i in near if any(ipaddress.ip_address(i["dst"]) in n for n in home)]
+        out += [i["dst"] for i in near if "lladdr" in i and any(ipaddress.ip_address(i["dst"]) in n for n in home)]
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
         pass
     if time.monotonic() - _last_sweep > 5:
