@@ -7,4 +7,4 @@ the rate from it at every start, and guessed wrong. The likely cause of the free
 `linux/phonecam` uses it too.
 **Checked:** `test/browser.py` (headless browser, real phone): 30 different pictures a second, and again after a cut stream. `test/run.sh`, `test/app.py`.
 `PHONECAM_WEBCAM="OBS Virtual Camera"` runs the app tests on another virtual camera while the real one is in use.
-**Open:** Teams itself, Zoom.
+**Confirmed (owner, same day):** the picture moves in Teams. **Open:** Zoom.
