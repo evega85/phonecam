@@ -49,6 +49,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private CamService attached;
     private int facing; // how far the buttons are turned now
     private float pinchZoom;
+    static volatile boolean inFront;
+    private View details, question; // the two contents of the box in the middle
+    private TextView questionText;
+    private Pairing.Request asking;
     private String drawn = ""; // what the buttons show now, so they are only redrawn on a change
 
     @Override protected void onCreate(Bundle b) {
@@ -99,6 +103,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         panel.addView(card);
         panel.addView(code);
         cardBox.addView(panel, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        details = panel;
+        question = questionPanel();
+        cardBox.addView(question, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
         cover = new View(this);
         cover.setBackgroundColor(Color.BLACK);
         stage.addView(cover, new FrameLayout.LayoutParams(-1, -1));
@@ -168,6 +175,47 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return in;
         });
         setContentView(root);
+    }
+
+    private View questionPanel() {
+        LinearLayout q = new LinearLayout(this);
+        q.setOrientation(LinearLayout.VERTICAL);
+        q.setPadding(dp(18), dp(18), dp(18), dp(18));
+        q.setBackground(shape(0xf0101a1d, 8));
+        questionText = text(18, Color.WHITE);
+        q.addView(questionText);
+        TextView yes = text(18, Color.WHITE), no = text(16, 0xffcfd8dc);
+        yes.setText("Allow");
+        yes.setBackground(shape(0xff00897b, 6));
+        yes.setOnClickListener(v -> answer(true));
+        no.setText("Don't allow");
+        no.setOnClickListener(v -> answer(false));
+        for (TextView t : new TextView[]{yes, no}) {
+            t.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(52));
+            p.topMargin = dp(t == yes ? 18 : 6);
+            q.addView(t, p);
+        }
+        q.setVisibility(View.GONE);
+        return q;
+    }
+
+    private void answer(boolean yes) {
+        CamService s = CamService.running;
+        if (s != null) s.pairing().answer(asking, yes);
+        if (yes) cardOpen = false; // connected: now the picture is what matters
+        refresh();
+    }
+
+    private void showQuestion(CamService s) {
+        Pairing.Request r = s == null ? null : s.pairing().waiting();
+        if (r == asking) return;
+        asking = r;
+        question.setVisibility(r == null ? View.GONE : View.VISIBLE);
+        details.setVisibility(r == null ? View.VISIBLE : View.GONE);
+        if (r == null) return;
+        questionText.setText("Allow " + r.name + " to use this camera?\n\nThe number on its screen must be " + r.number + ".");
+        if (dark.getVisibility() == View.VISIBLE) setDark(false);
     }
 
     /** The phone was turned clockwise by d, so the buttons turn back by d, the short way round. */
@@ -307,7 +355,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             drawn = look;
             drawButtons(on, torch, hasTorch, zoom, zoomMin, zoomMax);
         }
-        cardBox.setVisibility(cardOpen || trouble ? View.VISIBLE : View.GONE);
+        showQuestion(s);
+        cardBox.setVisibility(cardOpen || trouble || asking != null ? View.VISIBLE : View.GONE);
         set(status, line);
         String c = CamService.code(this);
         List<String> ips = Net.addresses();
@@ -352,13 +401,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             refresh();
-            ui.postDelayed(this, 1000);
+            ui.postDelayed(this, 500);
         }
     };
 
-    @Override protected void onStart() { super.onStart(); ui.post(tick); tilt.enable(); }
+    @Override protected void onStart() { super.onStart(); inFront = true; getSystemService(android.app.NotificationManager.class).cancel(2); ui.post(tick); tilt.enable(); }
 
-    @Override protected void onStop() { super.onStop(); ui.removeCallbacks(tick); tilt.disable(); }
+    @Override protected void onStop() { super.onStop(); inFront = false; ui.removeCallbacks(tick); tilt.disable(); }
 
     @Override public void surfaceCreated(SurfaceHolder h) { }
 

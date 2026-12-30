@@ -1,5 +1,6 @@
 | Date | Entry | Summary |
 |---|---|---|
+| 2026-12-29 | [Allow on the phone](2026-12-29-allow-on-phone.md) | 0.6: Connect, then a tap on the phone; no code to type; open: whole path with the Pixel, Zoom, Teams |
 | 2026-12-29 | [Linux app](2026-12-29-linux-app.md) | 0.5: webcam window with tray, finds the phone by itself; open: try with the Pixel, Zoom, Teams and the real tray |
 | 2026-12-29 | [OBS freeze](2026-12-29-obs-freeze.md) | 0.4: fixed frame size, so OBS no longer freezes when the phone turns; open: confirm on the Pixel, phone got to 42.7 C |
 | 2026-12-29 | [camera-style screen](2026-12-29-camera-style-screen.md) | 0.3: looks and turns like a camera app; open: try it on the Pixel; a VPN on the computer blocks the phone |

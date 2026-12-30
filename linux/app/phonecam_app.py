@@ -136,6 +136,7 @@ class Picture(QWidget):
 
 class Window(QWidget):
     found = pyqtSignal(list, bool)
+    answered = pyqtSignal(object, object, str, str)
 
     def __init__(self):
         super().__init__()
@@ -145,13 +146,15 @@ class Window(QWidget):
         self.connected = self.searching = self.asking = self.webcam_on = False
         self.state, self.message, self.misses, self.touched = {}, "", 0, {}
         self.results = []
+        self.waiting = None  # the question now on the phone
         self.commands = core.Commands()
         self.net = QNetworkAccessManager(self)
         self.net.setProxy(QNetworkProxy(QNetworkProxy.ProxyType.NoProxy))
         self.net.setTransferTimeout(2500)
         self.picture = Picture()
         self.preview = Stream(self, self.show_status, self.picture.feed)
-        self.webcam = Stream(self, self.show_status)
+        self.sending = False  # pictures really go to the webcam, not just: ffmpeg runs
+        self.webcam = Stream(self, self.show_status, self.webcam_news)
 
         self.pages = QStackedWidget()
         self.pages.addWidget(self.build_pairing())
@@ -176,6 +179,7 @@ class Window(QWidget):
         self.tray.show()
 
         self.found.connect(self.on_found)
+        self.answered.connect(self.on_answer)
         self.timer = QTimer(self, interval=1000)
         self.timer.timeout.connect(self.tick)
         self.timer.start()
@@ -186,31 +190,44 @@ class Window(QWidget):
     def build_pairing(self):
         page = QWidget()
         v = QVBoxLayout(page)
-        v.setContentsMargins(32, 28, 32, 28)
+        v.setContentsMargins(32, 28, 32, 24)
         v.setSpacing(12)
-        title = QLabel("Connect your phone")
-        f = title.font()
-        f.setPointSize(f.pointSize() + 5)
-        title.setFont(f)
-        v.addWidget(title)
-        steps = QLabel(f"1. {START_PHONE}\n2. Pick the phone below and type the code it shows: the last 8 characters of its address.")
-        steps.setWordWrap(True)
+
+        def big(text, more):
+            label = QLabel(text)
+            f = label.font()
+            f.setPointSize(f.pointSize() + more)
+            label.setFont(f)
+            label.setWordWrap(True)
+            return label
+        v.addWidget(big("Connect your phone", 5))
+        steps = QLabel(f"1. {START_PHONE}\n2. Choose it here and press Connect.\n3. Tap Allow on the phone.")
         v.addWidget(steps)
         self.phones = QListWidget()
         self.phones.setAccessibleName("Phones found")
+        self.phones.setStyleSheet("QListWidget::item { padding: 10px; }")
+        self.phones.itemDoubleClicked.connect(lambda _: self.pair())
         v.addWidget(self.phones, 1)
-        self.pair_note = QLabel("Looking for phones…")
-        self.pair_note.setWordWrap(True)
+        self.pair_note = big("Looking for phones…", 2)
+        self.pair_note.setMinimumHeight(56)
         v.addWidget(self.pair_note)
-        row = QHBoxLayout()
-        self.code = QLineEdit(placeholderText="Type the 8-character code from the phone here")
+        self.pair_button = QPushButton("Connect")
+        self.pair_button.setMinimumHeight(44)
+        self.pair_button.clicked.connect(self.pair)
+        v.addWidget(self.pair_button)
+        self.by_hand = QPushButton("Phone not in the list? Type its address", flat=True)
+        self.by_hand.clicked.connect(self.show_code)
+        v.addWidget(self.by_hand, 0, Qt.AlignmentFlag.AlignLeft)
+        self.code = QLineEdit(placeholderText="Whole rtsp:// address from the phone, or just its last 8 characters")
         self.code.returnPressed.connect(self.pair)
-        row.addWidget(self.code, 1)
-        go = QPushButton("Connect")
-        go.clicked.connect(self.pair)
-        row.addWidget(go)
-        v.addLayout(row)
+        self.code.hide()
+        v.addWidget(self.code)
         return page
+
+    def show_code(self):
+        self.by_hand.hide()
+        self.code.show()
+        self.code.setFocus()
 
     def build_main(self):
         page = QWidget()
@@ -277,10 +294,12 @@ class Window(QWidget):
 
     # ---- finding and pairing
     def ask_code(self, note):
+        self.waiting = None
+        self.pair_button.setText("Connect")
         self.set_webcam(False)
         self.preview.want(None)
         self.connected = False
-        self.pair_note.setText(note)
+        self.pair_note.setText(note or "Looking for phones…")
         self.code.clear()
         self.pages.setCurrentIndex(0)
         self.search()
@@ -310,13 +329,14 @@ class Window(QWidget):
                 self.phones.clear()
                 self.phones.addItems([f"{p.name}   {p.host}" for p in phones])
                 self.phones.setCurrentRow(max(0, min(chosen, len(phones) - 1)) if phones else -1)
+            if self.waiting:
+                return
             if blocked and not phones:
                 self.pair_note.setText("A VPN or firewall on this computer blocks the home network. Turn the VPN off, or allow local devices in it.")
             elif not phones:
                 self.pair_note.setText("Looking for phones… The phone and this computer must be on the same network.")
             elif self.pair_note.text().startswith(("Looking", "A VPN")):
-                self.pair_note.setText("Found. Now type the code from the phone's screen.")
-                self.code.setFocus()
+                self.pair_note.setText("Found. Press Connect.")
             return
         if self.phone and not self.connected:
             same = [p for p in phones if p.id == self.phone.id]
@@ -331,23 +351,63 @@ class Window(QWidget):
                 self.show_status()
 
     def pair(self):
-        if not self.code.text().strip():
-            self.pair_note.setText("Type the code first: the 8 characters at the end of the address on the phone's screen "
-                                   "(tap the i there if you don't see it).")
-            self.code.setFocus()
+        if self.waiting:  # the button says Cancel now
+            self.waiting = None
+            self.pair_note.setText("Cancelled.")
+            self.pair_button.setText("Connect")
             return
-        typed = core.parse(self.code.text())
-        if isinstance(typed, core.Phone):
-            phone = typed
-        elif typed and 0 <= self.phones.currentRow() < len(self.results):
-            p = self.results[self.phones.currentRow()]
-            phone = core.Phone(p.host, typed, p.video, p.control, p.id, p.name)
+        row = self.phones.currentRow()
+        chosen = self.results[row] if 0 <= row < len(self.results) else None
+        text = self.code.text().strip()
+        typed = core.parse(text)
+        if text and not typed:
+            self.pair_note.setText("That is not an address or a code. The code has 8 letters and numbers.")
+        elif isinstance(typed, core.Phone):
+            self.try_phone(typed)
+        elif not chosen:
+            self.pair_note.setText("No phone found yet. " + START_PHONE)
+        elif typed:
+            self.try_phone(core.Phone(chosen.host, typed, chosen.video, chosen.control, chosen.id, chosen.name))
         else:
-            self.pair_note.setText("Pick a phone and type its 8-character code, or type the whole address."
-                                   if typed else "That is not a code or an address. The code has 8 letters and numbers.")
-            return
+            self.ask_phone(chosen)
+
+    def try_phone(self, phone):
         self.pair_note.setText("Connecting…")
         self.ask(phone, "state", lambda status, body: self.paired(phone, status, body))
+
+    def ask_phone(self, phone):
+        """The person taps Allow on the phone, and no code has to be typed."""
+        self.waiting = me = object()
+        self.pair_note.setText(f"Asking {phone.name}…")
+        self.pair_button.setText("Cancel")
+
+        def tell(answer, value):
+            try:
+                self.answered.emit(me, phone, answer, value)
+            except RuntimeError:
+                pass  # the app closed meanwhile
+        threading.Thread(target=lambda: tell(*core.ask_to_pair(phone, lambda n: tell("asked", str(n)), lambda: self.waiting is not me)),
+                         daemon=True).start()
+
+    def on_answer(self, me, phone, answer, value):
+        if me is not self.waiting:
+            return
+        if answer == "asked":
+            self.pair_note.setText(f"Now tap Allow on {phone.name}.\nThe number there must be {value}.")
+            return
+        self.waiting = None
+        self.pair_button.setText("Connect")
+        if answer == "yes":
+            self.try_phone(core.Phone(phone.host, value, phone.video, phone.control, phone.id, phone.name))
+            return
+        self.pair_note.setText({
+            "no": "It was not allowed on the phone.",
+            "gone": "Nobody tapped Allow in time. Press Connect to ask again.",
+            "busy": "The phone is not taking questions right now. Try again in a few seconds.",
+            "old": "PhoneCam on the phone is an older version. Update it, or type the code."}.get(
+                answer, "The phone does not answer. " + START_PHONE))
+        if answer == "old":
+            self.show_code()
 
     def paired(self, phone, status, body):
         if status == 200:
@@ -396,7 +456,7 @@ class Window(QWidget):
 
     def on_state(self, phone, status, body):
         if status == 404:
-            self.ask_code("The code on the phone has changed. Type the new one.")
+            self.ask_code("The phone has a new code. Press Connect to allow this computer again.")
             return
         try:
             state = json.loads(body) if status == 200 else None
@@ -425,6 +485,14 @@ class Window(QWidget):
         self.webcam_on = bool(on)
         self.update_streams()
         self.show_status()
+
+    def webcam_news(self, data):
+        """ffmpeg's progress, twice a second; None when it ended."""
+        sending = data is not None and (self.sending or any(
+            line.startswith(b"frame=") and line[6:].strip() not in (b"", b"0") for line in data.splitlines()))
+        if sending != self.sending:
+            self.sending = sending
+            self.show_status()
 
     def set_up_webcam(self):
         self.message = "Setting up the webcam once. Type your password in the window that opens."
@@ -480,7 +548,7 @@ class Window(QWidget):
     def show_status(self):
         if not hasattr(self, "tray"):
             return
-        live = self.webcam_on and self.connected and self.webcam.p.state() == QProcess.ProcessState.Running
+        live = self.webcam_on and self.connected and self.sending
         s = self.state
         trouble = self.message or (s.get("error") if self.connected else "") or ""
         if trouble:
@@ -489,11 +557,13 @@ class Window(QWidget):
             text = ("The webcam is used by another program. Is the phonecam command still running?" if "busy" in self.webcam.problem.lower()
                     else "The webcam stopped. Trying again.")
         elif self.connected:
-            text = f"{self.phone.name}: {s.get('measuredFps', 0)} fps, battery {s.get('battery', '?')}%, {s.get('temperature', '?')} °C"
+            text = f"Connected to {self.phone.name}: {s.get('measuredFps', 0)} fps, battery {s.get('battery', '?')}%, {s.get('temperature', '?')} °C"
             if s.get("temperature", 0) >= 43:
                 text += ". The phone is hot: use its dark screen button, or stop for a while."
             if live:
-                text += f'\nChoose "{core.WEBCAM_NAME}" in Zoom, Teams or the browser.'
+                text += f'\nWebcam is on: choose "{core.WEBCAM_NAME}" in Zoom, Teams or the browser.'
+            elif self.webcam_on:
+                text += "\nStarting the webcam…"
         else:
             text = "Connecting…"
         self.picture.say(trouble or "Connecting…")

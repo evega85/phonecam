@@ -15,7 +15,8 @@ straight from the phone to your computer. The whole app is about 70 KB and uses 
    VLC: Media, Open Network Stream.
 3. **Controls:** open the phone's `http://` address in a browser.
 
-**Webcam on Linux (Zoom, Teams, browsers):** run `linux/install.sh`, open PhoneCam from the start menu, pick the phone and type its code.
+**Webcam on Linux (Zoom, Teams, browsers):** run `linux/install.sh`, open PhoneCam from the start menu, choose the phone, press Connect
+and tap Allow on the phone.
 Press "Turn webcam on", then choose "Phone Camera" in Zoom or Teams. Closing the window keeps it running in the tray; right-click the
 tray icon to quit. The first time it asks for your password to create the virtual camera. Needs ffmpeg, PyQt6 and v4l2loopback.
 Without a window: `linux/phonecam --help` (also for USB).
@@ -24,6 +25,7 @@ Without a window: `linux/phonecam --help` (also for USB).
 (NordVPN: `nordvpn set lan-discovery on`).
 
 ## Privacy
+- A computer gets the code only after you tap Allow on the phone. Check that both screens show the same number.
 - Anyone on your network **who has the code** can see the camera and use the controls. "New code" (while stopped) locks out old ones.
 - The code and the video are not encrypted on the network, so use it on networks you trust, or over USB.
 - The phone tells computers on the same network its name while the camera is on, never the code.

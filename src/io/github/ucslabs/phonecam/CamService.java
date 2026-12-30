@@ -35,6 +35,7 @@ public final class CamService extends Service implements CameraEngine.Sink, Cont
     private CameraEngine engine;
     private RtspServer video;
     private ControlServer control;
+    private Pairing pairing;
     private PowerManager.WakeLock cpu;
     private WifiManager.WifiLock wifi;
     private WifiManager.MulticastLock hear; // lets questions to the whole network through
@@ -76,7 +77,8 @@ public final class CamService extends Service implements CameraEngine.Sink, Cont
             String code = code(this);
             engine = new CameraEngine(this, prefs(this), this);
             video = new RtspServer(code, engine::keyFrame);
-            control = new ControlServer(code, this);
+            pairing = new Pairing(code, this::asked);
+            control = new ControlServer(code, this, pairing);
             video.start(VIDEO_PORT);
             control.start(CONTROL_PORT);
             finder = new Finder(identity().toString().getBytes("UTF-8"));
@@ -111,6 +113,19 @@ public final class CamService extends Service implements CameraEngine.Sink, Cont
     }
 
     CameraEngine engine() { return engine; }
+
+    Pairing pairing() { return pairing; }
+
+    /** The screen shows the question itself; this is for when the app is not in front. */
+    private void asked(Pairing.Request r) {
+        if (MainActivity.inFront) return;
+        NotificationManager m = getSystemService(NotificationManager.class);
+        m.createNotificationChannel(new NotificationChannel("ask", "A computer wants to connect", NotificationManager.IMPORTANCE_HIGH));
+        PendingIntent open = PendingIntent.getActivity(this, 2, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        m.notify(2, new Notification.Builder(this, "ask").setSmallIcon(android.R.drawable.presence_video_online)
+                .setContentTitle(r.name + " wants to use this camera").setContentText("Tap to allow or refuse. Number " + r.number)
+                .setContentIntent(open).setAutoCancel(true).setTimeoutAfter(60000).build());
+    }
 
     private Notification notification() {
         NotificationManager m = getSystemService(NotificationManager.class);

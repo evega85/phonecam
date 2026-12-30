@@ -35,6 +35,13 @@ public class ServerTest {
         frames.add(cur.toByteArray());
         RtspServer r = new RtspServer("testcode", () -> keyRequests++);
         r.start(18554);
+        // the person at the pretend phone: allows "good", refuses "bad", ignores the rest
+        Pairing[] pairing = new Pairing[1];
+        pairing[0] = new Pairing("testcode", q -> RtspServer.thread("person", () -> {
+            System.out.println("ASKED " + q.name + " " + q.number);
+            RtspServer.sleep(800);
+            if (q.name.startsWith("good") || q.name.startsWith("bad")) pairing[0].answer(q, q.name.startsWith("good"));
+        }));
         ControlServer c = new ControlServer("testcode", new ControlServer.Handler() {
             public byte[] page() { return "<p>page".getBytes(); }
             public String state() {
@@ -49,7 +56,7 @@ public class ServerTest {
                 System.out.println("SET " + lastSet);
                 return k.equals("x") ? "unknown" : null;
             }
-        });
+        }, pairing[0]);
         c.start(18555);
         Finder f = new Finder("{\"phonecam\":1,\"id\":\"testphon\",\"name\":\"Test phone\",\"video\":18554,\"control\":18555}".getBytes());
         f.start(18556);

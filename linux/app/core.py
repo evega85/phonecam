@@ -10,6 +10,7 @@ import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 FIND_PORT = int(os.environ.get("PHONECAM_FIND_PORT", 8556))  # changed only by tests
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "phonecam"
@@ -94,6 +95,41 @@ class Commands:
                 pass  # the status check, every second, notices a phone that is gone
             finally:
                 c.close()
+
+
+def ask_to_pair(phone, asked, cancelled):
+    """Asks the person at the phone. Calls asked(number) once the question is on the phone's screen.
+    Returns ("yes", code), or ("no" | "gone" | "busy" | "old" | "silent", ""). Blocks, up to a minute."""
+    def call(method, path):
+        c = http.client.HTTPConnection(phone.host, phone.control, timeout=4)
+        try:
+            c.request(method, path)
+            r = c.getresponse()
+            return r.status, r.read()
+        finally:
+            c.close()
+    try:
+        status, body = call("POST", "/pair?name=" + quote(socket.gethostname()))
+        if status != 200:
+            return {429: "busy", 404: "old"}.get(status, "silent"), ""
+        question = json.loads(body)
+        asked(int(question["number"]))
+        misses = 0
+        while not cancelled():
+            time.sleep(.5)
+            try:
+                answer = json.loads(call("GET", "/pair/" + question["token"])[1])
+                misses = 0
+            except (OSError, http.client.HTTPException):
+                misses += 1
+                if misses > 4:
+                    return "silent", ""
+                continue
+            if answer["answer"] != "wait":
+                return answer["answer"], str(answer.get("code", ""))
+        return "gone", ""
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+        return "silent", ""
 
 
 _last_sweep = -99.0
@@ -199,7 +235,7 @@ def fitted(w, h, pixels):
 
 
 def webcam_command(phone, device):
-    return ffmpeg(phone, ["-vf", fitted(1920, 1080, "yuv420p"), "-f", "v4l2", device])
+    return ffmpeg(phone, ["-vf", fitted(1920, 1080, "yuv420p"), "-f", "v4l2", device, "-progress", "pipe:1", "-stats_period", "0.5"])
 
 
 def preview_command(phone, w, h):
