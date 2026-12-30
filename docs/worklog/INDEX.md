@@ -1,5 +1,6 @@
 | Date | Entry | Summary |
 |---|---|---|
+| 2026-12-29 | [Frozen in Teams](2026-12-29-frozen-in-teams.md) | webcam fed at 30 fps by `feeder.py`, which never lets go of it; open: confirm in Teams, Zoom |
 | 2026-12-29 | [Allow on the phone](2026-12-29-allow-on-phone.md) | 0.6: Connect, then a tap on the phone; no code to type; open: whole path with the Pixel, Zoom, Teams |
 | 2026-12-29 | [Linux app](2026-12-29-linux-app.md) | 0.5: webcam window with tray, finds the phone by itself; open: try with the Pixel, Zoom, Teams and the real tray |
 | 2026-12-29 | [OBS freeze](2026-12-29-obs-freeze.md) | 0.4: fixed frame size, so OBS no longer freezes when the phone turns; open: confirm on the Pixel, phone got to 42.7 C |

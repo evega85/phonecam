@@ -26,15 +26,8 @@ if [ $view = 0 ]; then
   [ -n "$dev" ] || { echo "The webcam device is not there. Run once: pkexec $(dirname "$(readlink -f "$0")")/setup-webcam.sh"; exit 1; }
 fi
 in=(-nostdin -hide_banner -loglevel error -rtsp_transport tcp -timeout 5000000 -fflags nobuffer -flags low_delay -probesize 500000 -analyzeduration 500000)
-trap 'exit 0' INT TERM
-while :; do
-  if [ $usb = 1 ]; then adb forward tcp:8554 tcp:8554 >/dev/null && adb forward tcp:8555 tcp:8555 >/dev/null || echo "No phone on USB."; fi
-  if [ $view = 1 ]; then
-    ffplay "${in[@]:1}" -framedrop -window_title PhoneCam -i "$url"; exit
-  fi
-  echo "Phone Camera ($dev): connecting"
-  # fixed size, so apps keep working when the phone's resolution changes
-  ffmpeg "${in[@]}" -i "$url" -an -vf "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:-1:-1,format=yuv420p" -f v4l2 "$dev"
-  echo "No picture. Is PhoneCam on? Trying again in 3 seconds (Ctrl+C stops)."
-  sleep 3
-done
+[ $usb = 0 ] || ( while kill -0 $$ 2>/dev/null; do for p in 8554 8555; do adb forward tcp:$p tcp:$p >/dev/null 2>&1; done; sleep 5; done ) &
+[ $usb = 0 ] || sleep 1
+if [ $view = 1 ]; then exec ffplay "${in[@]:1}" -framedrop -window_title PhoneCam -i "$url"; fi
+echo "Webcam \"Phone Camera\" ($dev). Ctrl+C stops it."
+exec /usr/bin/python3 "$(dirname "$(readlink -f "$0")")/app/feeder.py" "$dev" "$url"

@@ -6,6 +6,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import asdict, dataclass
@@ -14,7 +15,7 @@ from urllib.parse import quote
 
 FIND_PORT = int(os.environ.get("PHONECAM_FIND_PORT", 8556))  # changed only by tests
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "phonecam"
-WEBCAM_NAME = "Phone Camera"
+WEBCAM_NAME = os.environ.get("PHONECAM_WEBCAM", "Phone Camera")  # the tests use another one
 
 
 @dataclass
@@ -223,20 +224,26 @@ def webcam_device():
     return None
 
 
-def ffmpeg(phone, output):
+def ffmpeg(address, output):
     """setpriv ends ffmpeg together with the app, even if the app crashes."""
     return ["setpriv", "--pdeathsig", "TERM", "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp",
             "-timeout", "5000000", "-fflags", "nobuffer", "-flags", "low_delay", "-probesize", "500000",
-            "-analyzeduration", "500000", "-i", phone.stream, "-an", *output]
+            "-analyzeduration", "500000", "-i", address, "-an", *output]
 
 
 def fitted(w, h, pixels):
     return f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:-1:-1,format={pixels}"
 
 
-def webcam_command(phone, device):
-    return ffmpeg(phone, ["-vf", fitted(1920, 1080, "yuv420p"), "-f", "v4l2", device, "-progress", "pipe:1", "-stats_period", "0.5"])
+def decode_command(address, w, h, fps):
+    """Raw pictures for the webcam. -r: without it ffmpeg guesses the rate from a phone's uneven timing, and then can send every
+    picture 100 times (Teams froze on that)."""
+    return ffmpeg(address, ["-vf", fitted(w, h, "yuv420p"), "-r", str(fps), "-f", "rawvideo", "-"])
+
+
+def webcam_command(device):
+    return ["setpriv", "--pdeathsig", "TERM", sys.executable, str(Path(__file__).resolve().parent / "feeder.py"), device]
 
 
 def preview_command(phone, w, h):
-    return ffmpeg(phone, ["-vf", fitted(w, h, "bgr0"), "-f", "rawvideo", "-"])
+    return ffmpeg(phone.stream, ["-vf", fitted(w, h, "bgr0"), "-f", "rawvideo", "-"])

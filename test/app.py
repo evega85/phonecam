@@ -140,6 +140,7 @@ shot("live")
 w.close()
 hidden = until(lambda: w.preview.p.processId() == 0, 4)
 ok("closed window: webcam stays, preview stops", hidden and w.shown_live and webcam_frames())
+feeder = w.webcam.p.processId()
 fake.kill()
 fake.wait()
 w.open()
@@ -147,8 +148,8 @@ ok("phone gone: says so", until(lambda: "Can't reach Test phone" in w.picture.te
 shot("gone")
 fake = phone(40)
 back = until(lambda: w.connected and w.shown_live and w.picture.image is not None, 15)
-wait(1.5)
 ok("phone back: reconnects by itself, webcam too", back and webcam_frames())
+ok("the webcam was never let go", w.webcam.p.processId() == feeder)
 w.webcam_button.click()
 ok("webcam off", until(lambda: w.webcam.p.processId() == 0, 4) and not w.shown_live)
 w.webcam_button.click()
@@ -162,7 +163,7 @@ first = subprocess.Popen(run)
 
 
 def children():
-    return subprocess.run(["pgrep", "-P", str(first.pid), "ffmpeg"], capture_output=True, text=True).stdout.split()
+    return subprocess.run(["pgrep", "-P", str(first.pid)], capture_output=True, text=True).stdout.split()
 
 
 ok("starts connected to the known phone", until(children, 10))

@@ -47,8 +47,9 @@ class Stream:
 
     def __init__(self, parent, changed, data=None):
         self.changed, self.data = changed, data
-        self.command, self.problem = None, ""
+        self.command, self.problem, self.line, self.told = None, "", None, None
         self.p = QProcess(parent)
+        self.p.started.connect(self.tell)
         self.p.finished.connect(self.ended)
         self.p.errorOccurred.connect(lambda e: e == QProcess.ProcessError.FailedToStart and self.ended())
         if data:
@@ -56,9 +57,16 @@ class Stream:
         self.again = QTimer(parent, singleShot=True, interval=1500)
         self.again.timeout.connect(self.go)
 
-    def want(self, command):
-        """A command to run, or None to stop."""
+    def tell(self):
+        if self.line and self.line != self.told and self.p.state() == QProcess.ProcessState.Running:
+            self.told = self.line
+            self.p.write(self.line.encode() + b"\n")
+
+    def want(self, command, line=None):
+        """A command to run, or None to stop. A line goes to its stdin, again whenever it changes."""
+        self.line = line
         if command == self.command:
+            self.tell()
             return
         self.command, self.problem = command, ""
         self.again.stop()
@@ -70,6 +78,7 @@ class Stream:
 
     def go(self):
         if self.command and self.p.state() == QProcess.ProcessState.NotRunning:
+            self.told = None
             self.p.start(self.command[0], self.command[1:])
         self.changed()
 
@@ -153,7 +162,7 @@ class Window(QWidget):
         self.net.setTransferTimeout(2500)
         self.picture = Picture()
         self.preview = Stream(self, self.show_status, self.picture.feed)
-        self.sending = False  # pictures really go to the webcam, not just: ffmpeg runs
+        self.sending = False  # pictures of the phone really go to the webcam
         self.webcam = Stream(self, self.show_status, self.webcam_news)
 
         self.pages = QStackedWidget()
@@ -487,9 +496,9 @@ class Window(QWidget):
         self.show_status()
 
     def webcam_news(self, data):
-        """ffmpeg's progress, twice a second; None when it ended."""
-        sending = data is not None and (self.sending or any(
-            line.startswith(b"frame=") and line[6:].strip() not in (b"", b"0") for line in data.splitlines()))
+        """The feeder says "live" or "waiting"; None when it ended."""
+        words = data.split() if data else []
+        sending = words[-1] == b"live" if words else self.sending and data is not None
         if sending != self.sending:
             self.sending = sending
             self.show_status()
@@ -513,11 +522,11 @@ class Window(QWidget):
         """The preview only runs while someone can see it; the webcam also with the window closed."""
         device = core.webcam_device() if self.webcam_on else None
         ready = self.phone and self.connected
-        # the webcam keeps trying by itself when the phone is away for a moment
+        # once on, the feeder stays until it is turned off: it holds the webcam while the phone is away
         if not self.webcam_on:
             self.webcam.want(None)
         elif ready and device:
-            self.webcam.want(core.webcam_command(self.phone, device))
+            self.webcam.want(core.webcam_command(device), self.phone.stream)
         self.preview.want(core.preview_command(self.phone, W, H) if ready and self.isVisible() and not self.isMinimized() else None)
 
     def show_state(self):
