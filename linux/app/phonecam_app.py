@@ -203,7 +203,7 @@ class Window(QWidget):
         self.pair_note.setWordWrap(True)
         v.addWidget(self.pair_note)
         row = QHBoxLayout()
-        self.code = QLineEdit(placeholderText="Code, or the whole rtsp:// address")
+        self.code = QLineEdit(placeholderText="Type the 8-character code from the phone here")
         self.code.returnPressed.connect(self.pair)
         row.addWidget(self.code, 1)
         go = QPushButton("Connect")
@@ -315,7 +315,8 @@ class Window(QWidget):
             elif not phones:
                 self.pair_note.setText("Looking for phones… The phone and this computer must be on the same network.")
             elif self.pair_note.text().startswith(("Looking", "A VPN")):
-                self.pair_note.clear()
+                self.pair_note.setText("Found. Now type the code from the phone's screen.")
+                self.code.setFocus()
             return
         if self.phone and not self.connected:
             same = [p for p in phones if p.id == self.phone.id]
@@ -330,6 +331,11 @@ class Window(QWidget):
                 self.show_status()
 
     def pair(self):
+        if not self.code.text().strip():
+            self.pair_note.setText("Type the code first: the 8 characters at the end of the address on the phone's screen "
+                                   "(tap the i there if you don't see it).")
+            self.code.setFocus()
+            return
         typed = core.parse(self.code.text())
         if isinstance(typed, core.Phone):
             phone = typed
