@@ -1,10 +1,12 @@
 """PhoneCam for Linux: everything that needs no window (settings, finding phones, commands). No Qt here."""
+import http.client
 import ipaddress
 import json
 import os
 import re
 import socket
 import subprocess
+import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -64,14 +66,70 @@ def save(phone, told):
     new.replace(CONFIG / "app.json")
 
 
+class Commands:
+    """Sends settings to the phone one at a time, each exactly once. (Qt's network classes repeat a request when the
+    connection closes: front/back then switched twice.) Of a setting that changes fast only the newest value is sent."""
+
+    def __init__(self):
+        self.waiting, self.lock = {}, threading.Condition()
+        threading.Thread(target=self.work, daemon=True).start()
+
+    def send(self, phone, key, value):
+        with self.lock:
+            self.waiting[key] = (phone.host, phone.control, phone.code, value)
+            self.lock.notify()
+
+    def work(self):
+        while True:
+            with self.lock:
+                while not self.waiting:
+                    self.lock.wait()
+                key = next(iter(self.waiting))
+                host, port, code, value = self.waiting.pop(key)
+            c = http.client.HTTPConnection(host, port, timeout=3)
+            try:
+                c.request("POST", f"/{code}/set?key={key}&value={value}")
+                c.getresponse().read()
+            except (OSError, http.client.HTTPException):
+                pass  # the status check, every second, notices a phone that is gone
+            finally:
+                c.close()
+
+
+_last_sweep = -99.0
+
+
+def targets():
+    """Who to ask. Broadcast alone is not enough: firewalls (ufw) drop the answers, because they come from another address
+    than the question went to. So known neighbours are asked one by one each time, and all addresses every 5 seconds."""
+    global _last_sweep
+    if fixed := os.environ.get("PHONECAM_FIND_HOSTS", "").split():
+        return fixed
+    home = [n for name, n in interfaces() if n.is_private and 16 <= n.prefixlen < 31 and Path(f"/sys/class/net/{name}/device").exists()]
+    out = broadcasts()
+    try:
+        near = json.loads(subprocess.run(["ip", "-j", "-4", "neigh"], capture_output=True, timeout=3).stdout)
+        out += [i["dst"] for i in near if any(ipaddress.ip_address(i["dst"]) in n for n in home)]
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        pass
+    if time.monotonic() - _last_sweep > 5:
+        _last_sweep = time.monotonic()
+        for n in home:
+            if n.prefixlen >= 24:
+                out += map(str, n.hosts())
+    return list(dict.fromkeys(out))
+
+
 def find(seconds=1.2):
     """Asks the home network. Returns (phones without codes, True if this computer was not allowed to ask)."""
     phones, blocked = {}, False
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        targets = os.environ.get("PHONECAM_FIND_HOSTS", "").split() or broadcasts()
-        for n in range(2):  # a single question can get lost on Wi-Fi
-            for t in targets:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+        ask = targets()
+        for _ in range(2):  # a single question can get lost on Wi-Fi
+            s.setblocking(False)  # never wait for addresses that nobody has
+            for t in ask:
                 try:
                     s.sendto(b"PHONECAM? 1", (t, FIND_PORT))
                 except PermissionError:

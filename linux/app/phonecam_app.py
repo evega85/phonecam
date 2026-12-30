@@ -145,6 +145,7 @@ class Window(QWidget):
         self.connected = self.searching = self.asking = self.webcam_on = False
         self.state, self.message, self.misses, self.touched = {}, "", 0, {}
         self.results = []
+        self.commands = core.Commands()
         self.net = QNetworkAccessManager(self)
         self.net.setProxy(QNetworkProxy(QNetworkProxy.ProxyType.NoProxy))
         self.net.setTransferTimeout(2500)
@@ -354,10 +355,9 @@ class Window(QWidget):
                                    else "The phone does not answer. " + START_PHONE)
 
     # ---- talking to the phone
-    def ask(self, phone, path, done, post=False):
+    def ask(self, phone, path, done):
         request = QNetworkRequest(QUrl(phone.page + path))
-        request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, "text/plain")
-        reply = self.net.post(request, b"") if post else self.net.get(request)
+        reply = self.net.get(request)
 
         def finished():
             status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute) or 0
@@ -369,7 +369,7 @@ class Window(QWidget):
         if not self.connected:
             return
         self.touched[key] = 2  # don't let an older answer move the control back
-        self.ask(self.phone, f"set?key={key}&value={value}", lambda *_: None, post=True)
+        self.commands.send(self.phone, key, value)
 
     def tick(self):
         if self.pages.currentIndex() == 0:

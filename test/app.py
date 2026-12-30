@@ -82,6 +82,12 @@ def routed(dev):
         core.subprocess.run, core.interfaces = real
 
 
+hosts = os.environ.pop("PHONECAM_FIND_HOSTS")
+asked = core.targets()
+nets = [n for name, n in core.interfaces() if Path(f"/sys/class/net/{name}/device").exists() and n.prefixlen >= 24]
+ok("asks every home address, not only the broadcast", all(str(h) in asked for n in nets for h in n.hosts()))
+ok("the next search is a small one", len(core.targets()) < 100)
+os.environ["PHONECAM_FIND_HOSTS"] = hosts
 ok("notices a VPN in the way", routed("nordlynx") == ("nordlynx", None))
 ok("no false VPN alarm", routed("eth0") == (None, None))
 
@@ -108,6 +114,11 @@ w.turn.activated.emit(2)
 w.flip.click()
 w.toggles["torch"].click()
 ok("controls reach the phone", until(lambda: all(said("SET " + s) for s in ("zoom=2.5", "turn=90", "switch=1", "torch=1"))))
+wait(1)
+ok("front/back is sent only once", Path(log.name).read_text().count("SET switch=1") == 1)
+for n in range(5, 80):
+    w.sliders["zoom"][0].setValue(n)
+ok("a fast slider ends at the right value", until(lambda: said("SET zoom=7.9")) and Path(log.name).read_text().count("SET zoom") < 40)
 w.webcam_button.click()
 started = until(lambda: w.shown_live, 5)
 wait(1.5)
