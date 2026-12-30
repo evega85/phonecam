@@ -40,6 +40,7 @@ public final class CamService extends Service implements CameraEngine.Sink, Cont
     private WifiManager.WifiLock wifi;
     private WifiManager.MulticastLock hear; // lets questions to the whole network through
     private Finder finder;
+    private PowerManager.OnThermalStatusChangedListener heat;
 
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences("phonecam", MODE_PRIVATE); }
 
@@ -76,7 +77,10 @@ public final class CamService extends Service implements CameraEngine.Sink, Cont
             startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
             String code = code(this);
             engine = new CameraEngine(this, prefs(this), this);
-            video = new RtspServer(code, engine::keyFrame);
+            video = new RtspServer(code, new RtspServer.Listener() {
+                @Override public void needKeyFrame() { engine.keyFrame(); }
+                @Override public void wanted() { engine.wanted(); }
+            });
             pairing = new Pairing(code, this::asked);
             control = new ControlServer(code, this, pairing);
             video.start(VIDEO_PORT);
@@ -89,19 +93,22 @@ public final class CamService extends Service implements CameraEngine.Sink, Cont
             stopSelf();
             return START_NOT_STICKY;
         }
-        cpu = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "phonecam:stream");
+        PowerManager power = getSystemService(PowerManager.class);
+        cpu = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "phonecam:stream");
         cpu.acquire();
         wifi = getSystemService(WifiManager.class).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "phonecam");
         wifi.acquire();
         hear = getSystemService(WifiManager.class).createMulticastLock("phonecam");
         hear.acquire();
         engine.start();
+        power.addThermalStatusListener(getMainExecutor(), heat = engine::heat);
         running = this;
         return START_NOT_STICKY;
     }
 
     @Override public void onDestroy() {
         running = null;
+        if (heat != null) getSystemService(PowerManager.class).removeThermalStatusListener(heat);
         if (video != null) video.stop();
         if (control != null) control.stop();
         if (engine != null) engine.stop();
@@ -113,6 +120,10 @@ public final class CamService extends Service implements CameraEngine.Sink, Cont
     }
 
     CameraEngine engine() { return engine; }
+
+    int viewers() { return video.viewers(); }
+
+    @Override public boolean watched() { return video.viewers() > 0; }
 
     Pairing pairing() { return pairing; }
 

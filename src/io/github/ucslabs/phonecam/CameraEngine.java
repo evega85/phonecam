@@ -40,12 +40,17 @@ final class CameraEngine {
         void sizeChanged();
         void parameterSets(byte[] sps, byte[] pps);
         void frame(byte[] annexB, long ptsUs, boolean key);
+        /** Is anyone looking at the video now? */
+        boolean watched();
     }
 
     static final String TAG = "PhoneCam";
     private static final Size[] SIZES = {new Size(1280, 720), new Size(1920, 1080), new Size(3840, 2160)};
     static final int AUTO = -1;
     private static final int[] RATES = {30, 60};
+    /** Most pictures a second at Android's heat levels: none, light, moderate, severe, critical. The picture size never changes. */
+    private static final int[] COOLER = {60, 30, 24, 15, 15};
+    private static final long COOL_AGAIN_MS = 120000; // faster again only after this long at a lower level
 
     private final CameraManager manager;
     private final SharedPreferences prefs;
@@ -77,6 +82,11 @@ final class CameraEngine {
     private volatile int measuredFps;
     private int frameCount;
     private long frameWindow;
+    private volatile boolean resting; // nobody watched for a while: the camera is off until someone does
+    private volatile int restAfter = 60; // seconds, 0 = never
+    private long lastWanted;
+    private int heat; // what Android says now
+    private volatile int cooling, rate = 30; // the heat level acted on, and the pictures a second asked from the camera
 
     CameraEngine(Context c, SharedPreferences prefs, Sink sink) {
         manager = c.getSystemService(CameraManager.class);
@@ -123,8 +133,60 @@ final class CameraEngine {
     void start() {
         tilts.enable();
         // the first tilt reading usually arrives in this time, which saves a restart right after the start
-        h.postDelayed(() -> { running = true; open(); }, 250);
+        h.postDelayed(() -> { running = true; lastWanted = System.nanoTime(); open(); restWhenIdle(); }, 250);
     }
+
+    /** Someone wants to see the picture: on the phone's screen, or a viewer that connects. */
+    void wanted() {
+        h.post(() -> {
+            lastWanted = System.nanoTime();
+            if (!resting) return;
+            resting = false;
+            if (running) open();
+        });
+    }
+
+    boolean resting() { return resting; }
+
+    private void restWhenIdle() {
+        if (!running) return;
+        if (sink.watched()) lastWanted = System.nanoTime();
+        else if (!resting && restAfter > 0 && System.nanoTime() - lastWanted > restAfter * 1000000000L) {
+            resting = true;
+            error = null;
+            close();
+        }
+        h.postDelayed(this::restWhenIdle, 1000);
+    }
+
+    /** Android's heat level changed. Slower at once, faster again only when it has stayed cooler for a while. */
+    void heat(int level) {
+        h.post(() -> {
+            heat = Math.max(0, Math.min(COOLER.length - 1, level));
+            h.removeCallbacks(cooler);
+            if (heat > cooling) cooler.run();
+            else if (heat < cooling) h.postDelayed(cooler, COOL_AGAIN_MS);
+        });
+    }
+
+    private final Runnable cooler = this::followHeat;
+
+    private void followHeat() {
+        cooling = heat;
+        repeat();
+        applyBitrate();
+    }
+
+    /** The wanted rate, or the best this camera has below what the heat allows. */
+    private int rateNow() {
+        int most = COOLER[cooling], best = 0;
+        if (fps <= most) return fps;
+        Range<Integer>[] all = info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+        if (all != null) for (Range<Integer> r : all) if (r.getUpper() <= most) best = Math.max(best, r.getUpper());
+        return best >= 10 ? best : fps;
+    }
+
+    private int mbpsNow() { return cooling < 4 ? mbps : Math.max(1, mbps / 3); }
 
     void stop() {
         tilts.disable();
@@ -196,6 +258,9 @@ final class CameraEngine {
             case "mbps":
                 h.post(() -> { mbps = Math.max(1, Math.min(60, (int) v)); save(); applyBitrate(); });
                 return null;
+            case "restAfter":
+                h.post(() -> { restAfter = v <= 0 ? 0 : (int) Math.max(5, Math.min(86400, v)); lastWanted = System.nanoTime(); });
+                return null;
             case "zoom": h.post(() -> { zoom = Math.max(zoomMin, Math.min(zoomMax, v)); repeat(); }); return null;
             case "ev": h.post(() -> { ev = Math.max(evMin, Math.min(evMax, Math.round(v))); repeat(); }); return null;
             case "aeLock": h.post(() -> { aeLock = v != 0; repeat(); }); return null;
@@ -216,6 +281,8 @@ final class CameraEngine {
                 .put("aeLock", aeLock).put("awbLock", awbLock).put("afLock", afLock).put("torch", torch)
                 .put("hasTorch", hasTorch).put("hasFocus", hasFocus)
                 .put("measuredFps", System.nanoTime() - frameWindow > 3000000000L ? 0 : measuredFps)
+                .put("resting", resting).put("restAfter", restAfter).put("rate", rate)
+                .put("cooling", rate < fps || cooling >= 4 ? cooling : 0)
                 .put("error", error == null ? JSONObject.NULL : error);
     }
 
@@ -272,7 +339,7 @@ final class CameraEngine {
 
     private void reopen() {
         close();
-        if (running) open();
+        if (running && !resting) open();
     }
 
     private void retry(String why, int gen) {
@@ -409,7 +476,7 @@ final class CameraEngine {
     private MediaFormat format() {
         MediaFormat f = MediaFormat.createVideoFormat("video/avc", outSize().getWidth(), outSize().getHeight());
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-        f.setInteger(MediaFormat.KEY_BIT_RATE, mbps * 1000000);
+        f.setInteger(MediaFormat.KEY_BIT_RATE, mbpsNow() * 1000000);
         f.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
         return f;
@@ -474,8 +541,8 @@ final class CameraEngine {
     private void applyBitrate() {
         if (codec == null) return;
         Bundle b = new Bundle();
-        b.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, mbps * 1000000);
-        codec.setParameters(b);
+        b.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, mbpsNow() * 1000000);
+        try { codec.setParameters(b); } catch (IllegalStateException e) { Log.w(TAG, "bitrate", e); }
     }
 
     private void newSession() {
@@ -510,7 +577,7 @@ final class CameraEngine {
         Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
         b.addTarget(videoTarget());
         if (preview != null && preview.isValid()) b.addTarget(preview);
-        Range<Integer> r = rateRange(fps);
+        Range<Integer> r = rateRange(rate = rateNow());
         if (r != null) b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, r);
         if (zoomMax > zoomMin) b.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom);
         b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, ev);

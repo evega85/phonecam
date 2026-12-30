@@ -26,6 +26,9 @@ final class RtspServer {
     interface Listener {
         /** A viewer needs a full picture now. */
         void needKeyFrame();
+
+        /** Someone with the code is about to watch: wake the camera if it rests. */
+        default void wanted() { }
     }
 
     private static final int MAX_CLIENTS = 4, MAX_QUEUE = 12, MTU = 1400;
@@ -221,6 +224,7 @@ final class RtspServer {
             String ses = "Session: " + session + "\r\n";
             switch (req[0]) {
                 case "DESCRIBE": {
+                    listener.wanted();
                     String sdp = sdp(socket.getLocalAddress().getHostAddress());
                     if (sdp == null) return reply(503, "Camera Not Ready", cseq, "", "") && false;
                     String base = req[1].endsWith("/") ? req[1] : req[1] + "/";
@@ -246,6 +250,7 @@ final class RtspServer {
                         playing = true;
                         thread("rtsp-send", this::write);
                     }
+                    listener.wanted();
                     listener.needKeyFrame();
                     return true;
                 case "GET_PARAMETER":

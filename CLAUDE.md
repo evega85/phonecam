@@ -17,6 +17,7 @@ Meant to go public: no names, clients, private paths or addresses in code, docs,
   (Origin header, or a Host that is a name).
 - `linux/app/feeder.py` is the only writer to the webcam. Keep `-r` in its ffmpeg command and never close the device between streams.
   `test/browser.py` checks both in a real browser.
+- Heat: `CameraEngine.heat/wanted/restWhenIdle`, `MainActivity.darkWhenIdle`. Tests: `test/cool.sh`, `test/power.sh`. Never change the picture size for it.
 - `test/app.py` needs the hidden desktop and the real `/dev/video42`; close the app first. The tray cannot be tested there.
 - Emulator: `sdkmanager "emulator" "system-images;android-36;default;x86_64"`, AVD `phonecam` (pixel_8a), run with
   `-port 5600 -no-window -no-audio -gpu swiftshader_indirect`, then `test/device.sh emulator-5600`. Its back camera has no zoom.

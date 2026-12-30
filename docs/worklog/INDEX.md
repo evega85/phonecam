@@ -1,5 +1,6 @@
 | Date | Entry | Summary |
 |---|---|---|
+| 2026-12-29 | [Cooler](2026-12-29-cooler.md) | 0.7: rests, darkens and slows by itself; open: power and one-hour test on the real phone |
 | 2026-12-29 | [Frozen in Teams](2026-12-29-frozen-in-teams.md) | webcam fed at 30 fps by `feeder.py`, which never lets go of it; works in Teams; open: Zoom |
 | 2026-12-29 | [Allow on the phone](2026-12-29-allow-on-phone.md) | 0.6: Connect, then a tap on the phone; no code to type; open: whole path with the Pixel, Zoom, Teams |
 | 2026-12-29 | [Linux app](2026-12-29-linux-app.md) | 0.5: webcam window with tray, finds the phone by itself; open: try with the Pixel, Zoom, Teams and the real tray |

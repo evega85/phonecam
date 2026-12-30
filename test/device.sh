@@ -24,7 +24,7 @@ n=$(frames 3); [ "${n:-0}" -ge 60 ]; ok "video ($n frames in 3 s)" $?
 if [[ $S == emulator-* ]]; then $D emu redir add udp:28556:8556 >/dev/null
 a=$(python3 -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.settimeout(3);s.sendto(b"PHONECAM? 1",("127.0.0.1",28556));print(s.recvfrom(999)[0].decode())')
-[ "$(jq -r .id <<<"$a")" = "$(st .id)" ] && [[ $a != *$C* ]]; ok "answers a search, without the code ($(jq -r .name <<<"$a"))" $?; fi
+name=$(jq -r .name <<<"$a"); [ "$(jq -r .id <<<"$a")" = "$(st .id)" ] && [[ $a != *$C* ]]; ok "answers a search, without the code ($name)" $?; fi
 python3 test/continuity.py 127.0.0.1 28554 28555 $C; ok "a viewer's picture keeps moving through switches and turns" $?
 Z=$(st 'if .zoomMax>=2.5 then 2.5 else .zoomMax end'); set_ zoom 2.5; set_ ev 3; set_ aeLock 1; set_ awbLock 1; set_ afLock 1; set_ torch 1; set_ mbps 8; sleep 1
 [ "$(st '[.zoom,.ev,.aeLock,.awbLock,.afLock,.mbps]|tostring')" = "[$Z,3,true,true,true,8]" ]; ok "live settings (zoom $Z)" $?
@@ -50,7 +50,7 @@ set_ turn 0; sleep 1.5
 # one viewer stays connected through everything below
 timeout 60 ffmpeg -y -v error -rtsp_transport tcp -i $U -vf scale=320:180 -f null - 2>$T/long.log & v=$!
 sleep 1; [ "$(st .viewers)" = 1 ]; ok "viewer counted" $?
-tap "Dark screen"; sleep 1.5; [ "$(st '.measuredFps>10')" = true ]; ok "runs with the dark screen" $?
+$D shell input tap 500 1500; sleep .5; tap "Dark screen"; sleep 1.5; [ "$(st '.measuredFps>10')" = true ]; ok "runs with the dark screen" $?
 $D shell input tap 500 1500; sleep 1; $D shell input keyevent HOME; sleep 2; [ "$(st '.measuredFps>10')" = true ]; ok "runs in the background" $?
 $D shell input keyevent SLEEP; sleep 4; n=$(frames 3); [ "${n:-0}" -ge 60 ]; ok "video with the screen off ($n frames in 3 s)" $?
 $D shell input keyevent WAKEUP; $D shell wm dismiss-keyguard; $D shell am start -W -n $A/.MainActivity >/dev/null; sleep 1.5

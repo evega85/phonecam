@@ -53,6 +53,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private View details, question; // the two contents of the box in the middle
     private TextView questionText;
     private Pairing.Request asking;
+    private long touched; // or a viewer came: the screen goes dark a while after
+    private int lastViewers;
     private String drawn = ""; // what the buttons show now, so they are only redrawn on a change
 
     @Override protected void onCreate(Bundle b) {
@@ -318,19 +320,38 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             if (on) c.hide(WindowInsets.Type.systemBars()); else c.show(WindowInsets.Type.systemBars());
         }
         attached = null;
+        touch();
         refresh();
+    }
+
+    @Override public void onUserInteraction() { touch(); }
+
+    private void touch() {
+        touched = android.os.SystemClock.elapsedRealtime();
+        CamService s = CamService.running;
+        if (s != null && dark.getVisibility() != View.VISIBLE) s.engine().wanted();
+    }
+
+    /** The screen and its preview make heat for nothing once the picture is set up. */
+    private void darkWhenIdle(CamService s) {
+        int n = s.viewers();
+        if (n > lastViewers || s != attached) touched = android.os.SystemClock.elapsedRealtime();
+        lastViewers = n;
+        if (dark.getVisibility() != View.VISIBLE && asking == null
+                && android.os.SystemClock.elapsedRealtime() - touched > (n > 0 ? 30000 : 60000)) setDark(true);
     }
 
     private void refresh() {
         CamService s = CamService.running;
         boolean on = s != null;
+        if (!on && dark.getVisibility() == View.VISIBLE) { setDark(false); return; }
         if (s != attached) {
             attached = s;
             if (on) s.engine().setPreview(surfaceReady && dark.getVisibility() != View.VISIBLE ? view.getHolder().getSurface() : null);
         }
         if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        cover.setVisibility(on ? View.GONE : View.VISIBLE);
+        cover.setVisibility(on && !s.engine().resting() ? View.GONE : View.VISIBLE);
 
         String line = CamService.startError != null ? CamService.startError : "Camera is off";
         boolean trouble = !on, torch = false, hasTorch = false;
@@ -341,8 +362,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 int n = o.getInt("viewers");
                 trouble = !o.isNull("error");
                 line = trouble ? o.getString("error")
+                        : o.getBoolean("resting") ? "Resting until a computer connects\n" + o.getDouble("temperature") + " °C"
                         : (n == 0 ? "On, nobody watching" : n == 1 ? "On, 1 viewer" : "On, " + n + " viewers")
-                        + "\n" + o.getInt("height") + "p, " + o.getInt("measuredFps") + " fps, " + o.getDouble("temperature") + " °C";
+                        + "\n" + o.getInt("height") + "p, " + o.getInt("measuredFps") + " fps, " + o.getDouble("temperature") + " °C"
+                        + (o.getInt("cooling") > 0 ? "\nWarm, so running lighter" : "");
                 torch = o.getBoolean("torch");
                 hasTorch = o.getBoolean("hasTorch");
                 zoom = (float) o.getDouble("zoom");
@@ -401,11 +424,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             refresh();
+            if (CamService.running != null) darkWhenIdle(CamService.running);
             ui.postDelayed(this, 500);
         }
     };
 
-    @Override protected void onStart() { super.onStart(); inFront = true; getSystemService(android.app.NotificationManager.class).cancel(2); ui.post(tick); tilt.enable(); }
+    @Override protected void onStart() { super.onStart(); inFront = true; touch(); getSystemService(android.app.NotificationManager.class).cancel(2); ui.post(tick); tilt.enable(); }
 
     @Override protected void onStop() { super.onStop(); inFront = false; ui.removeCallbacks(tick); tilt.disable(); }
 

@@ -42,7 +42,7 @@ for(const id of['camera','turn','tall','height','fps','mbps'])$(id).onchange=e=>
 for(const id of['afLock','aeLock','awbLock','torch','mirror'])$(id).onclick=e=>{const on=e.target.getAttribute('aria-pressed')!=='true';e.target.setAttribute('aria-pressed',on);send(id,on?1:0)};
 function show(){$('zoomV').value=(+$('zoom').value).toFixed(1)+'×';$('evV').value=(+$('ev').value>0?'+':'')+$('ev').value}
 async function poll(){try{const r=await fetch(base+'state');if(!r.ok)throw 0;const s=await r.json();
- if(s.error)say(s.error,1);else say(`${s.measuredFps} fps · ${s.viewers} watching · battery ${s.battery}% · ${s.temperature} °C`);
+ if(s.error)say(s.error,1);else say(`${s.measuredFps} fps · ${s.viewers} watching · battery ${s.battery}% · ${s.temperature} °C${s.cooling?" · warm, running lighter":""}`);
  if(Date.now()-hold>1500){for(const[id,a,b,v]of[['zoom',s.zoomMin,s.zoomMax,s.zoom],['ev',s.evMin,s.evMax,s.ev]]){const e=$(id);e.min=a;e.max=b;e.value=v;e.disabled=a===b}show();
  fill('camera',s.cameras.map(c=>[c.id,c.name]),s.camera);fill('height',s.heights.map(h=>[h,h===2160?'4K':h+'p']),s.height);fill('fps',s.rates.map(f=>[f,f+' per second']),s.fps);
  if(![...$('mbps').options].some(o=>+o.value===s.mbps))$('mbps').add(new Option(s.mbps+' Mbit/s',s.mbps));$('mbps').value=s.mbps;$('turn').value=s.turnSetting;$('tall').value=s.tall?1:0;

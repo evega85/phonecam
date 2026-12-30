@@ -567,8 +567,10 @@ class Window(QWidget):
                     else "The webcam stopped. Trying again.")
         elif self.connected:
             text = f"Connected to {self.phone.name}: {s.get('measuredFps', 0)} fps, battery {s.get('battery', '?')}%, {s.get('temperature', '?')} °C"
-            if s.get("temperature", 0) >= 43:
-                text += ". The phone is hot: use its dark screen button, or stop for a while."
+            if s.get("cooling", 0) >= 3:
+                text += "\nPhone is hot, running lighter. Take its case off, or stop for a while."
+            elif s.get("cooling", 0) > 0:
+                text += "\nPhone is warm, running lighter."
             if live:
                 text += f'\nWebcam is on: choose "{core.WEBCAM_NAME}" in Zoom, Teams or the browser.'
             elif self.webcam_on:
