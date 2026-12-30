@@ -37,25 +37,38 @@ public class ServerTest {
         r.start(18554);
         ControlServer c = new ControlServer("testcode", new ControlServer.Handler() {
             public byte[] page() { return "<p>page".getBytes(); }
-            public String state() { return "{\"viewers\":" + r.viewers() + "}"; }
-            public String set(String k, String v) { lastSet = k + "=" + v; return k.equals("zoom") ? null : "unknown"; }
+            public String state() {
+                return "{\"id\":\"testphon\",\"name\":\"Test phone\",\"viewers\":" + r.viewers() + ",\"battery\":80,\"temperature\":31.5,"
+                        + "\"cameras\":[{\"id\":\"0\",\"name\":\"Back\"},{\"id\":\"1\",\"name\":\"Front\"}],\"heights\":[720,1080],\"rates\":[30],"
+                        + "\"camera\":\"0\",\"height\":1080,\"fps\":30,\"mbps\":12,\"turn\":0,\"turnSetting\":-1,\"mirror\":false,\"tall\":false,"
+                        + "\"zoom\":1,\"zoomMin\":0.5,\"zoomMax\":8,\"ev\":0,\"evMin\":-24,\"evMax\":24,\"aeLock\":false,\"awbLock\":false,"
+                        + "\"afLock\":false,\"torch\":false,\"hasTorch\":true,\"hasFocus\":true,\"measuredFps\":30,\"error\":null}";
+            }
+            public String set(String k, String v) {
+                lastSet = k + "=" + v;
+                System.out.println("SET " + lastSet);
+                return k.equals("x") ? "unknown" : null;
+            }
         });
         c.start(18555);
+        Finder f = new Finder("{\"phonecam\":1,\"id\":\"testphon\",\"name\":\"Test phone\",\"video\":18554,\"control\":18555}".getBytes());
+        f.start(18556);
         System.out.println("READY frames=" + frames.size());
         RtspServer.sleep(700); // a viewer that connects before the camera is up must wait, not fail
         r.setParameterSets(sps, pps);
         long t0 = System.nanoTime(), end = t0 + Long.parseLong(a[1]) * 1000000000L;
         for (int i = 0; System.nanoTime() < end; i++) {
-            byte[] f = frames.get(i % frames.size());
+            byte[] pic = frames.get(i % frames.size());
             boolean key = false;
-            for (byte[] n : H264.split(f)) key |= H264.type(n) == H264.IDR;
-            r.push(f, i * 1000000L / 30, key);
+            for (byte[] n : H264.split(pic)) key |= H264.type(n) == H264.IDR;
+            r.push(pic, i * 1000000L / 30, key);
             long wait = t0 + (i + 1) * 1000000000L / 30 - System.nanoTime();
             if (wait > 0) Thread.sleep(wait / 1000000, (int) (wait % 1000000));
         }
         System.out.println("END viewers=" + r.viewers() + " keyRequests=" + keyRequests + " lastSet=" + lastSet);
         r.stop();
         c.stop();
+        f.stop();
     }
 
     static void check(boolean ok, String what) {

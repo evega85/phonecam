@@ -10,6 +10,9 @@ Meant to go public: no names, clients, private paths or addresses in code, docs,
   `Turner` (OpenGL) turns and
   mirrors, and is only in the path when needed. A 0 degree turn must look the same as the direct path.
 - targetSdk 36 on purpose: 37 needs the new local network permission.
+- Linux app: `linux/app/core.py` (no Qt: settings, search, commands) and `phonecam_app.py` (window, tray). Two ffmpeg processes: the webcam runs
+  with the window closed, the preview only while visible. Search: UDP 8556 broadcast, answered by `Finder` with name and id, never the code.
+- `test/app.py` needs the hidden desktop and the real `/dev/video42`; close the app first. The tray cannot be tested there.
 - Emulator: `sdkmanager "emulator" "system-images;android-36;default;x86_64"`, AVD `phonecam` (pixel_8a), run with
   `-port 5600 -no-window -no-audio -gpu swiftshader_indirect`, then `test/device.sh emulator-5600`. Its back camera has no zoom.
 - `test/device.sh` clears the app's settings on that phone (new code).

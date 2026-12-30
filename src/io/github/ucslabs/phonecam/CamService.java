@@ -12,8 +12,10 @@ import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.net.wifi.WifiManager;
 import android.os.BatteryManager;
+import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.provider.Settings;
 import android.util.Log;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -23,7 +25,7 @@ import org.json.JSONObject;
 
 /** Keeps the camera and the servers running, also with the screen off. */
 public final class CamService extends Service implements CameraEngine.Sink, ControlServer.Handler {
-    static final int VIDEO_PORT = 8554, CONTROL_PORT = 8555;
+    static final int VIDEO_PORT = 8554, CONTROL_PORT = 8555, FIND_PORT = 8556;
     private static final String STOP = "stop";
 
     /** The running service, or null. Same process, so the screen can use it directly. */
@@ -35,12 +37,23 @@ public final class CamService extends Service implements CameraEngine.Sink, Cont
     private ControlServer control;
     private PowerManager.WakeLock cpu;
     private WifiManager.WifiLock wifi;
+    private WifiManager.MulticastLock hear; // lets questions to the whole network through
+    private Finder finder;
 
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences("phonecam", MODE_PRIVATE); }
 
     static String code(Context c) {
         String s = prefs(c).getString("code", null);
         return s != null ? s : newCode(c);
+    }
+
+    /** Tells phones apart for the computer, also after a new address. Not secret. */
+    private JSONObject identity() throws JSONException {
+        String id = prefs(this).getString("id", null);
+        if (id == null) prefs(this).edit().putString("id", id = Net.newCode()).apply();
+        String name = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME);
+        return new JSONObject().put("phonecam", 1).put("id", id).put("name", name == null || name.isEmpty() ? Build.MODEL : name)
+                .put("video", VIDEO_PORT).put("control", CONTROL_PORT);
     }
 
     static String newCode(Context c) {
@@ -66,7 +79,9 @@ public final class CamService extends Service implements CameraEngine.Sink, Cont
             control = new ControlServer(code, this);
             video.start(VIDEO_PORT);
             control.start(CONTROL_PORT);
-        } catch (IOException | RuntimeException e) {
+            finder = new Finder(identity().toString().getBytes("UTF-8"));
+            finder.start(FIND_PORT);
+        } catch (IOException | JSONException | RuntimeException e) {
             Log.w(CameraEngine.TAG, "start", e);
             startError = "Could not start: " + e.getMessage();
             stopSelf();
@@ -76,6 +91,8 @@ public final class CamService extends Service implements CameraEngine.Sink, Cont
         cpu.acquire();
         wifi = getSystemService(WifiManager.class).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "phonecam");
         wifi.acquire();
+        hear = getSystemService(WifiManager.class).createMulticastLock("phonecam");
+        hear.acquire();
         engine.start();
         running = this;
         return START_NOT_STICKY;
@@ -86,6 +103,8 @@ public final class CamService extends Service implements CameraEngine.Sink, Cont
         if (video != null) video.stop();
         if (control != null) control.stop();
         if (engine != null) engine.stop();
+        if (finder != null) finder.stop();
+        if (hear != null) hear.release();
         if (cpu != null) cpu.release();
         if (wifi != null) wifi.release();
         super.onDestroy();
@@ -122,7 +141,8 @@ public final class CamService extends Service implements CameraEngine.Sink, Cont
     @Override public String state() {
         JSONObject o = new JSONObject();
         try {
-            o.put("viewers", video.viewers());
+            JSONObject me = identity();
+            o.put("id", me.get("id")).put("name", me.get("name")).put("viewers", video.viewers());
             Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             if (b != null) o.put("battery", b.getIntExtra(BatteryManager.EXTRA_LEVEL, 0))
                     .put("temperature", b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10.0);
